@@ -1,0 +1,239 @@
+name: Release Approval Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_release_approval:
+        description: Confirm final evidence correlation for an exact release candidate
+        required: true
+        default: false
+        type: boolean
+      candidate_rc_run_id:
+        description: Successful Release Candidate Evidence workflow run ID for the candidate
+        required: true
+        type: string
+      transition_run_id:
+        description: Successful Release Transition Evidence workflow run ID for the candidate
+        required: true
+        type: string
+      certification_run_id:
+        description: Successful Production Readiness Certification workflow run ID for the deployed candidate
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: release-approval-${{ inputs.candidate_rc_run_id }}-${{ inputs.certification_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout approval tooling from main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Validate approval request
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm_release_approval }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_rc_run_id }}
+          TRANSITION_RUN_ID: ${{ inputs.transition_run_id }}
+          CERTIFICATION_RUN_ID: ${{ inputs.certification_run_id }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRM" = "true" || {
+            echo "confirm_release_approval must be explicitly enabled" >&2
+            exit 1
+          }
+          test "$GITHUB_REF" = "refs/heads/main" || {
+            echo "Release approval evidence may only be generated from main" >&2
+            exit 1
+          }
+          for value in "$CANDIDATE_RUN_ID" "$TRANSITION_RUN_ID" "$CERTIFICATION_RUN_ID"; do
+            case "$value" in
+              ''|0|*[!0-9]*) echo "approval workflow run IDs must be positive integers" >&2; exit 1 ;;
+            esac
+          done
+          test "$CANDIDATE_RUN_ID" != "$TRANSITION_RUN_ID" \
+            && test "$CANDIDATE_RUN_ID" != "$CERTIFICATION_RUN_ID" \
+            && test "$TRANSITION_RUN_ID" != "$CERTIFICATION_RUN_ID" || {
+              echo "approval workflow run IDs must be distinct" >&2
+              exit 1
+            }
+
+      - name: Verify source workflow provenance and resolve artifacts
+        id: evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_rc_run_id }}
+          TRANSITION_RUN_ID: ${{ inputs.transition_run_id }}
+          CERTIFICATION_RUN_ID: ${{ inputs.certification_run_id }}
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          resolve_run() {
+            role="$1"
+            run_id="$2"
+            expected_path="$3"
+            expected_name="$4"
+            artifact_prefix="$5"
+            artifact_exact="$6"
+            run_json="$tmp_dir/${role}-run.json"
+            artifacts_json="$tmp_dir/${role}-artifacts.json"
+
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" > "$run_json"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100" > "$artifacts_json"
+
+            node - "$role" "$run_id" "$expected_path" "$expected_name" "$artifact_prefix" "$artifact_exact" "$run_json" "$artifacts_json" <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require("node:fs");
+          const [role, runId, expectedPath, expectedName, artifactPrefix, artifactExact, runPath, artifactsPath] = process.argv.slice(2);
+          const run = JSON.parse(fs.readFileSync(runPath, "utf8"));
+          const payload = JSON.parse(fs.readFileSync(artifactsPath, "utf8"));
+
+          const validRun =
+            String(run.id) === runId &&
+            run.repository?.full_name === process.env.GITHUB_REPOSITORY &&
+            run.path === expectedPath &&
+            run.name === expectedName &&
+            run.event === "workflow_dispatch" &&
+            run.head_branch === "main" &&
+            run.status === "completed" &&
+            run.conclusion === "success" &&
+            /^[0-9a-f]{40}$/.test(run.head_sha || "");
+          if (!validRun) {
+            console.error(`${role} run does not have the required successful main workflow provenance`);
+            process.exit(1);
+          }
+
+          const artifacts = (payload.artifacts || []).filter((artifact) => {
+            if (!artifact || artifact.expired !== false || !Number.isSafeInteger(artifact.id) || artifact.id <= 0) {
+              return false;
+            }
+            if (typeof artifact.name !== "string") {
+              return false;
+            }
+            return artifactExact ? artifact.name === artifactExact : artifact.name.startsWith(artifactPrefix);
+          });
+          if (artifacts.length !== 1) {
+            console.error(`${role} run must contain exactly one expected non-expired evidence artifact`);
+            process.exit(1);
+          }
+
+          console.log(`${role}_artifact_id=${artifacts[0].id}`);
+          console.log(`${role}_artifact_name=${artifacts[0].name}`);
+          console.log(`${role}_head_sha=${run.head_sha}`);
+          NODE
+          }
+
+          resolve_run \
+            candidate \
+            "$CANDIDATE_RUN_ID" \
+            ".github/workflows/release-candidate.yml" \
+            "Release Candidate Evidence" \
+            "api-whatsapp-rc-" \
+            ""
+          resolve_run \
+            transition \
+            "$TRANSITION_RUN_ID" \
+            ".github/workflows/release-transition.yml" \
+            "Release Transition Evidence" \
+            "api-whatsapp-release-transition-" \
+            ""
+          resolve_run \
+            certification \
+            "$CERTIFICATION_RUN_ID" \
+            ".github/workflows/production-certification.yml" \
+            "Production Readiness Certification" \
+            "" \
+            "production-readiness-certification-${CERTIFICATION_RUN_ID}"
+
+      - name: Download and safely extract approval evidence
+        id: inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ARTIFACT_ID: ${{ steps.evidence.outputs.candidate_artifact_id }}
+          TRANSITION_ARTIFACT_ID: ${{ steps.evidence.outputs.transition_artifact_id }}
+          CERTIFICATION_ARTIFACT_ID: ${{ steps.evidence.outputs.certification_artifact_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-approval-input/candidate release-approval-input/transition release-approval-input/certification
+
+          download_artifact() {
+            role="$1"
+            artifact_id="$2"
+            marker="$3"
+            zip_path="release-approval-input/${role}.zip"
+            extract_root="release-approval-input/${role}"
+
+            curl --fail --silent --show-error --location \
+              --header "Authorization: Bearer ${GH_TOKEN}" \
+              --header "Accept: application/vnd.github+json" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" \
+              --output "$zip_path"
+            test -s "$zip_path"
+
+            if zipinfo -1 "$zip_path" | grep -Eq '(^/|(^|/)\.\.(/|$)|\\)'; then
+              echo "$role artifact contains an unsafe archive path" >&2
+              exit 1
+            fi
+            unzip -q "$zip_path" -d "$extract_root"
+            rm -f "$zip_path"
+
+            mapfile -t marker_files < <(find "$extract_root" -type f -name "$marker" -print)
+            if [ "${#marker_files[@]}" -ne 1 ]; then
+              echo "$role artifact must contain exactly one $marker" >&2
+              exit 1
+            fi
+            evidence_dir="$(dirname "${marker_files[0]}")"
+            echo "${role}_dir=$evidence_dir" >> "$GITHUB_OUTPUT"
+          }
+
+          download_artifact candidate "$CANDIDATE_ARTIFACT_ID" release-manifest.json
+          download_artifact transition "$TRANSITION_ARTIFACT_ID" release-transition-plan.json
+          download_artifact certification "$CERTIFICATION_ARTIFACT_ID" certification.json
+
+      - name: Generate final release approval evidence
+        shell: bash
+        env:
+          APPROVAL_CANDIDATE_DIR: ${{ steps.inputs.outputs.candidate_dir }}
+          APPROVAL_TRANSITION_DIR: ${{ steps.inputs.outputs.transition_dir }}
+          APPROVAL_CERTIFICATION_DIR: ${{ steps.inputs.outputs.certification_dir }}
+          APPROVAL_OUTPUT_DIR: release-approval-artifacts
+          APPROVAL_CANDIDATE_RC_RUN_ID: ${{ inputs.candidate_rc_run_id }}
+          APPROVAL_TRANSITION_RUN_ID: ${{ inputs.transition_run_id }}
+          APPROVAL_CERTIFICATION_RUN_ID: ${{ inputs.certification_run_id }}
+        run: npm run approve:release
+
+      - name: Verify final approval checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-approval-artifacts
+          sha256sum -c release-approval.sha256
+
+      - name: Upload final release approval evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-whatsapp-release-approval-${{ inputs.candidate_rc_run_id }}-${{ inputs.certification_run_id }}
+          path: release-approval-artifacts/
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
