@@ -217,10 +217,6 @@ async function expectFailure(
   expect(parseResult(result.stdout)).toMatchObject({ passed: false, error: expectedError });
 }
 
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
 describe("release approval source invariant validation", () => {
   it("accepts internally consistent transition and certification evidence", async () => {
     const fixture = await createFixture();
