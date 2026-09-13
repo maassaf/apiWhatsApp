@@ -25,6 +25,7 @@
     "bundle:release-candidate": "node scripts/release-candidate-evidence.mjs",
     "plan:release-transition": "node scripts/release-transition-evidence.mjs",
     "approve:release": "node scripts/release-approval-invariants.mjs && node scripts/release-approval-evidence.mjs",
+    "publish:release:evidence": "node scripts/release-publication-evidence.mjs",
     "audit:prod": "node scripts/audit-production.mjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
