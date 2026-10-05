@@ -56,23 +56,25 @@
     "@nestjs/testing": "^11.0.0",
     "@types/amqplib": "^0.10.7",
     "@types/express": "^5.0.3",
-    "@types/jest": "^29.5.14",
+    "@types/jest": "^30.0.0",
     "@types/node": "^24.3.0",
     "@types/pg": "^8.15.5",
     "eslint": "^9.35.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.4",
-    "jest": "^29.7.0",
+    "jest": "^30.5.2",
     "prettier": "^3.6.2",
     "prisma": "^7.10.0",
     "source-map-support": "^0.5.21",
     "supertest": "^7.1.4",
-    "ts-jest": "^29.4.1",
+    "ts-jest": "^29.4.14",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.42.0"
   },
   "overrides": {
+    "brace-expansion@1.x": "1.1.21",
+    "brace-expansion@5.x": "5.0.12",
     "multer": "2.3.0",
     "@prisma/config": {
       "deepmerge-ts": "8.0.1"
