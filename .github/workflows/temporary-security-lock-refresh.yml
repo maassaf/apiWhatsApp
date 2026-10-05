@@ -1,0 +1,46 @@
+name: Temporary Security Lock Refresh
+
+on:
+  push:
+    branches:
+      - security/jest-30-audit-remediation
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-lock:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout remediation branch
+        uses: actions/checkout@v4
+        with:
+          ref: security/jest-30-audit-remediation
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Regenerate deterministic lockfile without lifecycle scripts
+        run: npm install --package-lock-only --include=dev --include=peer --include=optional --ignore-scripts
+
+      - name: Verify locked install without lifecycle scripts
+        run: npm ci --include=dev --include=peer --include=optional --ignore-scripts
+
+      - name: Verify fail-closed dependency audit
+        run: node scripts/audit-full.mjs
+
+      - name: Remove temporary workflow and commit lockfile
+        run: |
+          rm .github/workflows/temporary-security-lock-refresh.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json .github/workflows/temporary-security-lock-refresh.yml
+          git diff --cached --check
+          git commit -m "security: refresh lockfile for Jest 30"
+          git push origin HEAD:security/jest-30-audit-remediation
