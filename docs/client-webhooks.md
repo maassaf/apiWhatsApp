@@ -27,6 +27,8 @@ Store the resulting value as `CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY` in the deplo
 
 Existing API keys do not automatically receive newly introduced scopes. Provision or rotate a key with the minimum required scopes.
 
+Endpoint creation is bounded by `CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT` (default 25, accepted range 1–100). The cap counts active and inactive endpoints, and creation is serialized per tenant so concurrent requests cannot race above the fanout bound.
+
 ## Event taxonomy
 
 The initial contract reserves these event families:
