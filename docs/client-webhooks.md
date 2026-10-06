@@ -76,7 +76,9 @@ Delivery policy:
 - redirects, other 4xx responses, blocked/private destinations and inactive/missing endpoints fail terminally;
 - retries use bounded exponential backoff with deterministic jitter;
 - the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
-- exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
+- exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive;
+- outcome persistence is claim-authoritative: a worker updates the durable row only while the stored attempt number and lease still match the claim it received. A stale worker that lost its lease cannot overwrite newer state; when immutable attempt evidence is enabled it also cannot append a misleading authoritative outcome;
+- remote delivery remains at-least-once. A process pause after the receiver accepts an HTTP request but before PostgreSQL commits can still cause a later retry, so receivers should deduplicate on `X-ApiWhatsApp-Webhook-Id`.
 
 ## Delivery operations
 
