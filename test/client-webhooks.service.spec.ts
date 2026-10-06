@@ -141,11 +141,15 @@ describe("ClientWebhooksService", () => {
     expect(auditPayload).not.toContain("ciphertext");
   });
 
-  it("serializes endpoint creation and rejects the tenant at the configured cap", async () => {
-    configGet.mockImplementation((name: string) =>
-      name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT" ? "25" : undefined,
-    );
-    endpointCount.mockResolvedValue(25);
+  it("serializes endpoint creation and rejects the tenant at the active fanout cap", async () => {
+    configGet.mockImplementation((name: string) => {
+      if (name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") return "25";
+      if (name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") return "100";
+      return undefined;
+    });
+    endpointCount
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(25);
 
     await expect(
       service.create(principal, {
@@ -156,12 +160,36 @@ describe("ClientWebhooksService", () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(endpointCount).toHaveBeenCalledWith({
+    expect(endpointCount).toHaveBeenNthCalledWith(1, {
+      where: { tenantId: principal.tenantId },
+    });
+    expect(endpointCount).toHaveBeenNthCalledWith(2, {
       where: { tenantId: principal.tenantId, active: true },
     });
     expect(
       queryRaw.mock.invocationCallOrder[0],
     ).toBeLessThan(endpointCount.mock.invocationCallOrder[0]!);
+    expect(endpointCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects endpoint creation at the total stored-configuration cap even when active capacity remains", async () => {
+    configGet.mockImplementation((name: string) => {
+      if (name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") return "25";
+      if (name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") return "100";
+      return undefined;
+    });
+    endpointCount
+      .mockResolvedValueOnce(100)
+      .mockResolvedValueOnce(10);
+
+    await expect(
+      service.create(principal, {
+        name: "Stored overflow",
+        url: "https://stored-overflow.example.com/webhook",
+        events: [ClientWebhookEventType.MESSAGE_RECEIVED],
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
     expect(endpointCreate).not.toHaveBeenCalled();
   });
 
@@ -243,6 +271,25 @@ describe("ClientWebhooksService", () => {
         active: true,
       },
     });
+  });
+
+  it("fails closed when the active endpoint cap exceeds the total endpoint cap", async () => {
+    configGet.mockImplementation((name: string) => {
+      if (name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") return "50";
+      if (name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") return "25";
+      return undefined;
+    });
+
+    await expect(
+      service.create(principal, {
+        name: "Invalid relationship",
+        url: "https://hooks.example.com/invalid-relationship",
+        events: [ClientWebhookEventType.MESSAGE_RECEIVED],
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(endpointCreate).not.toHaveBeenCalled();
   });
 
   it("fails closed on an invalid endpoint-cap configuration before persistence", async () => {
