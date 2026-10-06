@@ -232,10 +232,10 @@ model ClientWebhookDeliveryAttempt {
   endpoint         ClientWebhookEndpoint               @relation(fields: [endpointId], references: [id], onDelete: Cascade)
   delivery         ClientWebhookDelivery               @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
 
-  @@unique([deliveryId, redriveSequence, attemptNumber])
-  @@index([tenantId, createdAt])
-  @@index([endpointId, createdAt])
-  @@index([deliveryId, createdAt])
+  @@unique([deliveryId, redriveSequence, attemptNumber], map: "ClientWebhookAttempt_delivery_cycle_attempt_key")
+  @@index([tenantId, createdAt], map: "ClientWebhookAttempt_tenant_created_idx")
+  @@index([endpointId, createdAt], map: "ClientWebhookAttempt_endpoint_created_idx")
+  @@index([deliveryId, createdAt], map: "ClientWebhookAttempt_delivery_created_idx")
 }
 
 model WhatsAppPhoneNumber {
