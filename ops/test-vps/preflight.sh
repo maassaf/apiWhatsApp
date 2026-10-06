@@ -66,11 +66,21 @@ elif [[ -n "$existing_project_containers" || -n "$existing_project_resources" ]]
   fail "Compose project $project_name already has containers/volumes/network without an apiWhatsApp test ownership marker"
 fi
 
-project_has_api="$("${compose[@]}" ps -q api 2>/dev/null || true)"
+allow_non_loopback_bind="${TEST_VPS_ALLOW_NON_LOOPBACK_BIND:-false}"
+[[ "$allow_non_loopback_bind" == "true" || "$allow_non_loopback_bind" == "false" ]]   || fail "TEST_VPS_ALLOW_NON_LOOPBACK_BIND must be true or false"
 
-if [[ -z "$project_has_api" ]]; then
+if [[ "$allow_non_loopback_bind" != "true" ]]; then
+  [[ "${API_BIND_ADDRESS:-127.0.0.1}" == "127.0.0.1" ]]     || fail "API_BIND_ADDRESS must remain 127.0.0.1 unless non-loopback binding is explicitly allowed"
+  [[ "${RABBITMQ_MANAGEMENT_BIND_ADDRESS:-127.0.0.1}" == "127.0.0.1" ]]     || fail "RABBITMQ_MANAGEMENT_BIND_ADDRESS must remain 127.0.0.1 unless non-loopback binding is explicitly allowed"
+fi
+
+for port in "${API_PORT:-4310}" "${RABBITMQ_MANAGEMENT_PORT:-15682}"; do
+  [[ "$port" =~ ^[0-9]+$ ]] || fail "Configured host ports must be numeric"
+  (( port >= 1 && port <= 65535 )) || fail "Configured host ports must be between 1 and 65535"
+done
+
+if [[ -z "$existing_project_containers" ]]; then
   for port in "${API_PORT:-4310}" "${RABBITMQ_MANAGEMENT_PORT:-15682}"; do
-    [[ "$port" =~ ^[0-9]+$ ]] || fail "Configured host ports must be numeric"
     if ss -ltnH "( sport = :$port )" 2>/dev/null | grep -q .; then
       fail "Host TCP port $port is already in use"
     fi
