@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ENV_FILE="$SCRIPT_DIR/runtime.env"
 COMPOSE_FILE="$SCRIPT_DIR/compose.yaml"
+STATE_DIR="$SCRIPT_DIR/state"
+PROJECT_MARKER="$STATE_DIR/project-name"
 
 fail() {
   printf '[test-vps-preflight] ERROR: %s\n' "$*" >&2
@@ -42,7 +44,19 @@ available_memory_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo
 (( free_disk_mb >= min_disk_mb )) || fail "Free disk ${free_disk_mb}MB is below required ${min_disk_mb}MB"
 (( available_memory_mb >= min_memory_mb )) || fail "Available memory ${available_memory_mb}MB is below required ${min_memory_mb}MB"
 
-compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+project_name="${APIWHATSAPP_TEST_PROJECT:-apiwhatsapp-test}"
+[[ "$project_name" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || fail "APIWHATSAPP_TEST_PROJECT contains unsupported characters"
+
+compose=(docker compose --project-name "$project_name" --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+existing_project_containers="$("${compose[@]}" ps --all -q 2>/dev/null || true)"
+
+if [[ -f "$PROJECT_MARKER" ]]; then
+  recorded_project="$(cat "$PROJECT_MARKER")"
+  [[ "$recorded_project" == "$project_name" ]] || fail "Configured Compose project does not match the recorded apiWhatsApp test project"
+elif [[ -n "$existing_project_containers" ]]; then
+  fail "Compose project $project_name already exists without an apiWhatsApp test ownership marker"
+fi
+
 project_has_api="$("${compose[@]}" ps -q api 2>/dev/null || true)"
 
 if [[ -z "$project_has_api" ]]; then
