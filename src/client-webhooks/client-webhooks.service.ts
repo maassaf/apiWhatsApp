@@ -64,7 +64,8 @@ export class ClientWebhooksService {
     const name = this.normalizeName(dto.name);
     const url = this.normalizeUrl(dto.url);
     const events = [...dto.events].sort();
-    const maxEndpoints = this.maxEndpoints();
+    const maxActiveEndpoints = this.maxActiveEndpoints();
+    const maxTotalEndpoints = this.maxTotalEndpoints();
     const signingSecret = this.secrets.generateSigningSecret();
     const encrypted = this.encryptSecret(signingSecret);
 
@@ -77,12 +78,22 @@ export class ClientWebhooksService {
           )
         `);
 
-        const endpointCount = await transaction.clientWebhookEndpoint.count({
-          where: { tenantId: actor.tenantId, active: true },
-        });
-        if (endpointCount >= maxEndpoints) {
+        const [totalEndpointCount, activeEndpointCount] = await Promise.all([
+          transaction.clientWebhookEndpoint.count({
+            where: { tenantId: actor.tenantId },
+          }),
+          transaction.clientWebhookEndpoint.count({
+            where: { tenantId: actor.tenantId, active: true },
+          }),
+        ]);
+        if (totalEndpointCount >= maxTotalEndpoints) {
           throw new ConflictException(
-            `Client webhook active endpoint limit reached (${maxEndpoints})`,
+            `Client webhook total endpoint limit reached (${maxTotalEndpoints})`,
+          );
+        }
+        if (activeEndpointCount >= maxActiveEndpoints) {
+          throw new ConflictException(
+            `Client webhook active endpoint limit reached (${maxActiveEndpoints})`,
           );
         }
 
@@ -273,7 +284,7 @@ export class ClientWebhooksService {
         }
 
         if (dto.active === true && !existing.active) {
-          const maxEndpoints = this.maxEndpoints();
+          const maxActiveEndpoints = this.maxActiveEndpoints();
           await transaction.$queryRaw<Array<{ locked: number }>>(Prisma.sql`
             SELECT 1::integer AS "locked"
             FROM pg_advisory_xact_lock(
@@ -288,9 +299,9 @@ export class ClientWebhooksService {
                 id: { not: id },
               },
             });
-          if (activeEndpointCount >= maxEndpoints) {
+          if (activeEndpointCount >= maxActiveEndpoints) {
             throw new ConflictException(
-              `Client webhook active endpoint limit reached (${maxEndpoints})`,
+              `Client webhook active endpoint limit reached (${maxActiveEndpoints})`,
             );
           }
         }
@@ -452,13 +463,32 @@ export class ClientWebhooksService {
     };
   }
 
-  private maxEndpoints(): number {
+  private maxActiveEndpoints(): number {
     const value = Number(
       this.config.get("CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") ?? 25,
     );
     if (!Number.isInteger(value) || value < 1 || value > 100) {
       throw new ServiceUnavailableException(
-        "Client webhook endpoint limit configuration is invalid",
+        "Client webhook active endpoint limit configuration is invalid",
+      );
+    }
+    return value;
+  }
+
+  private maxTotalEndpoints(): number {
+    const value = Number(
+      this.config.get("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") ?? 100,
+    );
+    if (!Number.isInteger(value) || value < 1 || value > 1000) {
+      throw new ServiceUnavailableException(
+        "Client webhook total endpoint limit configuration is invalid",
+      );
+    }
+
+    const active = this.maxActiveEndpoints();
+    if (active > value) {
+      throw new ServiceUnavailableException(
+        "Client webhook active endpoint limit cannot exceed total endpoint limit",
       );
     }
     return value;
