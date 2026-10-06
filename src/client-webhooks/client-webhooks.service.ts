@@ -181,6 +181,13 @@ export class ClientWebhooksService {
     const encrypted = this.encryptSecret(signingSecret);
 
     const endpoint = await this.prisma.$transaction(async (transaction) => {
+      await transaction.$queryRaw<Array<{ locked: number }>>(Prisma.sql`
+        SELECT 1::integer AS "locked"
+        FROM pg_advisory_xact_lock(
+          hashtextextended(${`client-webhook-secret:${id}`}, 0)
+        )
+      `);
+
       const existing = await transaction.clientWebhookEndpoint.findFirst({
         where: { id, tenantId: actor.tenantId },
       });
@@ -188,9 +195,25 @@ export class ClientWebhooksService {
         throw new NotFoundException("Client webhook endpoint not found");
       }
 
+      const rotatedAt = new Date();
+      await transaction.clientWebhookSigningSecret.create({
+        data: {
+          tenantId: actor.tenantId,
+          endpointId: id,
+          version: existing.secretVersion,
+          secretCiphertext: existing.secretCiphertext,
+          secretIv: existing.secretIv,
+          secretTag: existing.secretTag,
+          retiredAt: rotatedAt,
+        },
+      });
+
       const updated = await transaction.clientWebhookEndpoint.update({
         where: { id },
-        data: encrypted,
+        data: {
+          ...encrypted,
+          secretVersion: { increment: 1 },
+        },
       });
 
       const audit = auditLogData(
@@ -202,6 +225,8 @@ export class ClientWebhooksService {
         {
           active: updated.active,
           events: updated.events,
+          previousSecretVersion: existing.secretVersion,
+          currentSecretVersion: updated.secretVersion,
           ...webhookUrlAuditMetadata(updated.url),
         },
       );
