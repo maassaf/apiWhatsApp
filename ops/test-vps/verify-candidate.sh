@@ -100,6 +100,10 @@ docker build --pull   --build-arg "APP_VERSION=$APP_VERSION"   --build-arg "APP_
 
 "$REPO_ROOT/scripts/docker-production-config-smoke.sh"   "$RUNTIME_IMAGE"   "$APP_VERSION"   "$APP_REVISION"   "$APP_SOURCE_URL"
 
+final_revision="$(git rev-parse HEAD)"
+[[ "$final_revision" == "$APP_REVISION" ]] || fail "Repository HEAD changed during candidate verification"
+[[ -z "$(git status --porcelain)" ]] || fail "Repository became dirty during candidate verification"
+
 printf '%s\n' "$APP_REVISION" > "$STATE_DIR/verified-revision"
 printf '%s\n' "$APP_VERSION" > "$STATE_DIR/verified-version"
 verified=1
