@@ -11,7 +11,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const queryRaw = jest.fn();
   const endpointFindUnique = jest.fn();
   const deliveryUpdateMany = jest.fn();
-  const deliveryFindUnique = jest.fn();
+  const staleParentQueryRaw = jest.fn();
   const attemptCreate = jest.fn();
   const attemptCreateMany = jest.fn();
   const retiredSecretFindUnique = jest.fn();
@@ -23,8 +23,8 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const transactionClient = {
     clientWebhookDelivery: {
       updateMany: deliveryUpdateMany,
-      findUnique: deliveryFindUnique,
     },
+    $queryRaw: staleParentQueryRaw,
     clientWebhookDeliveryAttempt: {
       create: attemptCreate,
       createMany: attemptCreateMany,
@@ -108,7 +108,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     decrypt.mockReturnValue("signing-secret");
     httpPost.mockResolvedValue(204);
     deliveryUpdateMany.mockResolvedValue({ count: 1 });
-    deliveryFindUnique.mockResolvedValue({ id: delivery.id });
+    staleParentQueryRaw.mockResolvedValue([{ id: delivery.id }]);
   });
 
   it("claims pending deliveries with a lease and SKIP LOCKED semantics", async () => {
@@ -547,14 +547,17 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
   it("does not write SUPERSEDED evidence when the delivery was cascade-deleted", async () => {
     deliveryUpdateMany.mockResolvedValue({ count: 0 });
-    deliveryFindUnique.mockResolvedValue(null);
+    staleParentQueryRaw.mockResolvedValue([]);
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryFindUnique).toHaveBeenCalledWith({
-      where: { id: delivery.id },
-      select: { id: true },
-    });
+    expect(staleParentQueryRaw).toHaveBeenCalledTimes(1);
+    const staleParentSql =
+      (staleParentQueryRaw.mock.calls[0]?.[0] as {
+        strings?: readonly string[];
+      }).strings?.join(" ") ?? "";
+    expect(staleParentSql).toContain('FROM "ClientWebhookDelivery"');
+    expect(staleParentSql).toContain("FOR KEY SHARE");
     expect(attemptCreate).not.toHaveBeenCalled();
     expect(attemptCreateMany).not.toHaveBeenCalled();
   });
