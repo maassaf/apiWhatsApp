@@ -17,6 +17,7 @@ describe("ClientWebhookDeliveriesService", () => {
   const deliveryFindMany = jest.fn();
   const deliveryUpdateMany = jest.fn();
   const deliveryFindFirstOrThrow = jest.fn();
+  const attemptFindFirst = jest.fn();
   const attemptFindMany = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn();
@@ -36,6 +37,7 @@ describe("ClientWebhookDeliveriesService", () => {
       findMany: deliveryFindMany,
     },
     clientWebhookDeliveryAttempt: {
+      findFirst: attemptFindFirst,
       findMany: attemptFindMany,
     },
     $transaction: transaction,
@@ -76,6 +78,7 @@ describe("ClientWebhookDeliveriesService", () => {
         callback(transactionClient),
     );
     deliveryFindMany.mockResolvedValue([]);
+    attemptFindFirst.mockResolvedValue(null);
     attemptFindMany.mockResolvedValue([]);
     deliveryUpdateMany.mockResolvedValue({ count: 1 });
     deliveryFindFirstOrThrow.mockResolvedValue({
@@ -207,13 +210,15 @@ describe("ClientWebhookDeliveriesService", () => {
       where: {
         tenantId: principal.tenantId,
         deliveryId: baseRow.id,
+        AND: [{}],
       },
       orderBy: [
         { redriveSequence: "desc" },
         { attemptNumber: "desc" },
         { createdAt: "desc" },
+        { id: "desc" },
       ],
-      take: 25,
+      take: 26,
       select: {
         id: true,
         redriveSequence: true,
@@ -228,9 +233,119 @@ describe("ClientWebhookDeliveriesService", () => {
       },
     });
     expect(result.items).toHaveLength(1);
+    expect(result.nextCursor).toBeNull();
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain("payload");
     expect(serialized).not.toContain("secretCiphertext");
+  });
+
+  it("paginates attempt history with a cursor scoped to the same tenant and delivery", async () => {
+    const cursor = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    deliveryFindFirst.mockResolvedValue({ id: baseRow.id });
+    attemptFindFirst.mockResolvedValue({
+      id: cursor,
+      redriveSequence: 3,
+      attemptNumber: 4,
+    });
+    attemptFindMany.mockResolvedValue([
+      {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        redriveSequence: 3,
+        attemptNumber: 3,
+        outcome: "RETRY_SCHEDULED",
+        startedAt: new Date("2026-10-06T00:10:00.000Z"),
+        completedAt: new Date("2026-10-06T00:10:00.100Z"),
+        durationMs: 100,
+        responseStatus: 503,
+        errorSummary: "retry",
+        createdAt: new Date("2026-10-06T00:10:00.100Z"),
+      },
+      {
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        redriveSequence: 3,
+        attemptNumber: 2,
+        outcome: "RETRY_SCHEDULED",
+        startedAt: new Date("2026-10-06T00:09:00.000Z"),
+        completedAt: new Date("2026-10-06T00:09:00.100Z"),
+        durationMs: 100,
+        responseStatus: 503,
+        errorSummary: "retry",
+        createdAt: new Date("2026-10-06T00:09:00.100Z"),
+      },
+      {
+        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        redriveSequence: 3,
+        attemptNumber: 1,
+        outcome: "FAILED_TERMINAL",
+        startedAt: new Date("2026-10-06T00:08:00.000Z"),
+        completedAt: new Date("2026-10-06T00:08:00.100Z"),
+        durationMs: 100,
+        responseStatus: 400,
+        errorSummary: "terminal",
+        createdAt: new Date("2026-10-06T00:08:00.100Z"),
+      },
+    ]);
+
+    const result = await service.listAttempts(
+      principal.tenantId,
+      baseRow.id,
+      { cursor, limit: 2 },
+    );
+
+    expect(attemptFindFirst).toHaveBeenCalledWith({
+      where: {
+        id: cursor,
+        tenantId: principal.tenantId,
+        deliveryId: baseRow.id,
+      },
+      select: {
+        id: true,
+        redriveSequence: true,
+        attemptNumber: true,
+      },
+    });
+    expect(attemptFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId: principal.tenantId,
+          deliveryId: baseRow.id,
+          AND: [
+            {
+              OR: [
+                { redriveSequence: { lt: 3 } },
+                {
+                  redriveSequence: 3,
+                  attemptNumber: { lt: 4 },
+                },
+              ],
+            },
+          ],
+        },
+        take: 3,
+      }),
+    );
+    expect(result.items).toHaveLength(2);
+    expect(result.nextCursor).toBe(
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    );
+  });
+
+  it("rejects an attempt cursor from another tenant or delivery", async () => {
+    deliveryFindFirst.mockResolvedValue({ id: baseRow.id });
+    attemptFindFirst.mockResolvedValue(null);
+
+    await expect(
+      service.listAttempts(
+        principal.tenantId,
+        baseRow.id,
+        {
+          cursor: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          limit: 50,
+        },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(attemptFindMany).not.toHaveBeenCalled();
   });
 
   it("does not reveal attempt history for a delivery owned by another tenant", async () => {
