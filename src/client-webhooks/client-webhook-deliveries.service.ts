@@ -10,7 +10,10 @@ import {
 } from "../audit/audit-write.util.js";
 import type { AuditRequestContext } from "../audit/audit.types.js";
 import type { ApiPrincipal } from "../auth/auth.types.js";
-import { Prisma } from "../generated/prisma/client.js";
+import {
+  ClientWebhookDeliveryAttemptOutcome,
+  Prisma,
+} from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import {
   ClientWebhookDeliveryState,
@@ -168,6 +171,7 @@ export class ClientWebhookDeliveriesService {
           redriveCount: true,
           failedAt: true,
           responseStatus: true,
+          lastError: true,
         },
       });
 
@@ -181,6 +185,25 @@ export class ClientWebhookDeliveriesService {
           "Only terminally failed client webhook deliveries can be redriven",
         );
       }
+
+      await transaction.clientWebhookDeliveryAttempt.createMany({
+        data: [{
+          tenantId: actor.tenantId,
+          endpointId: existing.endpointId,
+          deliveryId: existing.id,
+          redriveSequence: existing.redriveCount,
+          attemptNumber: existing.attemptCount,
+          outcome: ClientWebhookDeliveryAttemptOutcome.FAILED_TERMINAL,
+          startedAt: existing.failedAt,
+          completedAt: existing.failedAt,
+          durationMs: 0,
+          responseStatus: existing.responseStatus,
+          errorSummary: existing.lastError
+            ? existing.lastError.slice(0, 1000)
+            : null,
+        }],
+        skipDuplicates: true,
+      });
 
       const resetAt = new Date();
       const updated = await transaction.clientWebhookDelivery.updateMany({
