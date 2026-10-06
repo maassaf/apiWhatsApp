@@ -1,0 +1,129 @@
+name: ${APIWHATSAPP_TEST_PROJECT:-apiwhatsapp-test}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-api_whatsapp_test}
+      POSTGRES_USER: ${POSTGRES_USER:-apiwhatsapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "${POSTGRES_USER:-apiwhatsapp}" -d "${POSTGRES_DB:-api_whatsapp_test}"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-apiwhatsapp}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
+    ports:
+      - "${RABBITMQ_MANAGEMENT_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_MANAGEMENT_PORT:-15682}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build:
+      context: ../..
+      target: build
+    env_file:
+      - runtime.env
+    environment:
+      NODE_ENV: production
+      APP_REVISION: ${APP_REVISION:?APP_REVISION is required}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-apiwhatsapp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-api_whatsapp_test}?schema=public
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-apiwhatsapp}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["npm", "run", "prisma:deploy"]
+    restart: "no"
+
+  api:
+    image: apiwhatsapp-test:${APP_REVISION:?APP_REVISION is required}
+    build:
+      context: ../..
+      target: runtime
+      args:
+        APP_VERSION: ${APP_VERSION:-unknown}
+        APP_REVISION: ${APP_REVISION}
+        APP_SOURCE_URL: ${APP_SOURCE_URL:-}
+    restart: unless-stopped
+    env_file:
+      - runtime.env
+    environment:
+      NODE_ENV: production
+      APP_REVISION: ${APP_REVISION}
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-apiwhatsapp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-api_whatsapp_test}?schema=public
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-apiwhatsapp}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-4310}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:3000/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    image: apiwhatsapp-test:${APP_REVISION:?APP_REVISION is required}
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    env_file:
+      - runtime.env
+    environment:
+      NODE_ENV: production
+      APP_REVISION: ${APP_REVISION}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-apiwhatsapp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-api_whatsapp_test}?schema=public
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-apiwhatsapp}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
