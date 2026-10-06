@@ -19,6 +19,7 @@ describe("ClientWebhookDeliveriesService", () => {
   const deliveryFindFirstOrThrow = jest.fn();
   const attemptFindFirst = jest.fn();
   const attemptFindMany = jest.fn();
+  const attemptCreateMany = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn();
 
@@ -27,6 +28,9 @@ describe("ClientWebhookDeliveriesService", () => {
       findFirst: deliveryFindFirst,
       updateMany: deliveryUpdateMany,
       findFirstOrThrow: deliveryFindFirstOrThrow,
+    },
+    clientWebhookDeliveryAttempt: {
+      createMany: attemptCreateMany,
     },
     auditLog: { create: auditCreate },
   };
@@ -80,6 +84,7 @@ describe("ClientWebhookDeliveriesService", () => {
     deliveryFindMany.mockResolvedValue([]);
     attemptFindFirst.mockResolvedValue(null);
     attemptFindMany.mockResolvedValue([]);
+    attemptCreateMany.mockResolvedValue({ count: 1 });
     deliveryUpdateMany.mockResolvedValue({ count: 1 });
     deliveryFindFirstOrThrow.mockResolvedValue({
       ...baseRow,
@@ -384,6 +389,7 @@ describe("ClientWebhookDeliveriesService", () => {
       redriveCount: baseRow.redriveCount,
       failedAt: baseRow.failedAt,
       responseStatus: baseRow.responseStatus,
+      lastError: baseRow.lastError,
     });
 
     const result = await service.redrive(
@@ -391,6 +397,23 @@ describe("ClientWebhookDeliveriesService", () => {
       baseRow.id,
       { ipAddress: "203.0.113.10", userAgent: "test-agent" },
     );
+
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [{
+        tenantId: principal.tenantId,
+        endpointId: baseRow.endpointId,
+        deliveryId: baseRow.id,
+        redriveSequence: baseRow.redriveCount,
+        attemptNumber: baseRow.attemptCount,
+        outcome: "FAILED_TERMINAL",
+        startedAt: baseRow.failedAt,
+        completedAt: baseRow.failedAt,
+        durationMs: 0,
+        responseStatus: baseRow.responseStatus,
+        errorSummary: baseRow.lastError,
+      }],
+      skipDuplicates: true,
+    });
 
     expect(deliveryUpdateMany).toHaveBeenCalledWith({
       where: {
@@ -466,6 +489,7 @@ describe("ClientWebhookDeliveriesService", () => {
       redriveCount: baseRow.redriveCount,
       failedAt: baseRow.failedAt,
       responseStatus: baseRow.responseStatus,
+      lastError: baseRow.lastError,
     });
     deliveryUpdateMany.mockResolvedValue({ count: 0 });
 
@@ -473,6 +497,7 @@ describe("ClientWebhookDeliveriesService", () => {
       service.redrive(principal, baseRow.id),
     ).rejects.toBeInstanceOf(ConflictException);
 
+    expect(attemptCreateMany).toHaveBeenCalledTimes(1);
     expect(deliveryFindFirstOrThrow).not.toHaveBeenCalled();
     expect(auditCreate).not.toHaveBeenCalled();
   });
