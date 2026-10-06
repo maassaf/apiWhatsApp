@@ -76,7 +76,9 @@ Delivery policy:
 - redirects, other 4xx responses, blocked/private destinations and inactive/missing endpoints fail terminally;
 - retries use bounded exponential backoff with deterministic jitter;
 - the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
-- exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
+- exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive;
+- outcome persistence is claim-authoritative. If a real HTTP attempt loses lease ownership before it can commit, its immutable evidence is retained as `SUPERSEDED` without overwriting newer delivery state;
+- remote delivery remains at-least-once; receivers should deduplicate on `X-ApiWhatsApp-Webhook-Id`.
 
 ## Delivery operations
 
@@ -96,7 +98,7 @@ GET /api/v1/client-webhook-deliveries/{deliveryId}/attempts
 Required scope: client_webhooks:read
 ```
 
-Attempt evidence records the redrive cycle, attempt number, outcome (`SUCCESS`, `RETRY_SCHEDULED`, or `FAILED_TERMINAL`), timestamps, duration, HTTP status when available, and a bounded error summary. It never stores the raw webhook payload, response body, request headers, endpoint secret, or encrypted secret fields. History is retained across redrive operations; redrive starts a new cycle instead of deleting prior evidence.
+Attempt evidence records the redrive cycle, attempt number, outcome (`SUCCESS`, `RETRY_SCHEDULED`, `FAILED_TERMINAL`, or `SUPERSEDED`), timestamps, duration, HTTP status when available, and a bounded error summary. `SUPERSEDED` means the HTTP attempt really occurred but the worker lost lease ownership before outcome persistence; it never changes the durable delivery state and is not treated as success or terminal failure by endpoint health. It never stores the raw webhook payload, response body, request headers, endpoint secret, or encrypted secret fields. History is retained across redrive operations; redrive starts a new cycle instead of deleting prior evidence.
 
 Terminal failures can be explicitly redriven:
 
