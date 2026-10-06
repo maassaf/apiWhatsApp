@@ -1,7 +1,8 @@
 CREATE TYPE "ClientWebhookDeliveryAttemptOutcome" AS ENUM (
   'SUCCESS',
   'RETRY_SCHEDULED',
-  'FAILED_TERMINAL'
+  'FAILED_TERMINAL',
+  'SUPERSEDED'
 );
 
 ALTER TABLE "ClientWebhookDelivery"
