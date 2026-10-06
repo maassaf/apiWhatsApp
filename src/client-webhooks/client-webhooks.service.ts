@@ -312,12 +312,12 @@ export class ClientWebhooksService {
     if (!row.active) {
       return "INACTIVE";
     }
-    if (row.deliveriesTotal === 0) {
+    const lastFailure = row.lastFailedAt?.getTime() ?? 0;
+    const lastSuccess = row.lastDeliveredAt?.getTime() ?? 0;
+    if (lastFailure === 0 && lastSuccess === 0) {
       return "NO_EVIDENCE";
     }
 
-    const lastFailure = row.lastFailedAt?.getTime() ?? 0;
-    const lastSuccess = row.lastDeliveredAt?.getTime() ?? 0;
     if (row.failed24h > 0 && lastFailure >= lastSuccess) {
       return "DEGRADED";
     }
