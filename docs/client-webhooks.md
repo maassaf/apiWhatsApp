@@ -78,6 +78,24 @@ Delivery policy:
 - the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
 - exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
 
+## Endpoint health evidence
+
+Endpoint health is derived from durable delivery rows instead of stored as a second mutable state machine:
+
+```text
+GET /api/v1/client-webhooks/{endpointId}/health
+Required scope: client_webhooks:read
+```
+
+The response contains bounded delivery counters, last success/failure timestamps, recent terminal failures, and one derived state:
+
+- `INACTIVE` — subscription disabled;
+- `NO_EVIDENCE` — active but no delivery attempt has completed yet;
+- `HEALTHY` — durable evidence exists and the latest relevant outcome is not a recent terminal failure;
+- `DEGRADED` — at least one terminal failure occurred in the last 24 hours and the latest failure is not followed by a later success.
+
+Health evidence never returns signing secrets, encrypted secret fields, raw webhook payloads, response bodies, or dynamic request headers. Customer endpoint health does not participate in global application readiness: `/api/health/ready` remains an infrastructure probe for dependencies controlled by apiWhatsApp.
+
 ## Delivery operations
 
 Tenant operators can inspect delivery metadata without exposing signing secrets or raw webhook payloads:
@@ -97,3 +115,5 @@ Required scope: client_webhooks:write
 ```
 
 Redrive is accepted only for a tenant-owned terminally failed row. It atomically clears terminal/retry state, resets the attempt count, and makes the row immediately claimable again. Concurrent or stale redrive attempts fail with a conflict rather than silently widening state. The mutation is audited with endpoint/event/previous-attempt metadata only; raw payload and signing material are never copied into audit rows.
+
+Tenant-wide operational evidence is also included in `GET /api/v1/operations/snapshot` under `clientWebhooks`: endpoint counts, pending/due/leased/delivered/failed delivery counts, error count, oldest pending age, last success/failure timestamps, and the number of endpoints with terminal failures in the previous 24 hours.
