@@ -257,10 +257,12 @@ async function main() {
     operations.inboxResponseSla && typeof operations.inboxResponseSla === "object"
       ? operations.inboxResponseSla
       : {};
-  const clientWebhooks =
-    operations.clientWebhooks && typeof operations.clientWebhooks === "object"
-      ? operations.clientWebhooks
-      : {};
+  const hasClientWebhookOperations =
+    operations.clientWebhooks
+    && typeof operations.clientWebhooks === "object";
+  const clientWebhooks = hasClientWebhookOperations
+    ? operations.clientWebhooks
+    : {};
 
   const gates = {
     liveHttp: liveResponse.status === 200,
@@ -277,6 +279,7 @@ async function main() {
     outboxWithErrors: nonNegative(outbox.withErrors) <= maxOutboxWithErrors,
     outboxOldestAge:
       nonNegative(outbox.oldestPendingAgeSeconds) <= maxOutboxOldestAgeSeconds,
+    clientWebhookEvidence: Boolean(hasClientWebhookOperations),
     clientWebhookPending:
       nonNegative(clientWebhooks.pending) <= maxClientWebhookPending,
     clientWebhookDue:
