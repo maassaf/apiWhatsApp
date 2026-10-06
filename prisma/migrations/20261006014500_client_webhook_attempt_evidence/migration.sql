@@ -40,8 +40,14 @@ ON "ClientWebhookDeliveryAttempt"("deliveryId", "redriveSequence", "attemptNumbe
 CREATE INDEX "ClientWebhookAttempt_tenant_created_idx"
 ON "ClientWebhookDeliveryAttempt"("tenantId", "createdAt");
 
+CREATE INDEX "ClientWebhookAttempt_tenant_outcome_completed_idx"
+ON "ClientWebhookDeliveryAttempt"("tenantId", "outcome", "completedAt");
+
 CREATE INDEX "ClientWebhookAttempt_endpoint_created_idx"
 ON "ClientWebhookDeliveryAttempt"("endpointId", "createdAt");
+
+CREATE INDEX "ClientWebhookAttempt_endpoint_outcome_completed_idx"
+ON "ClientWebhookDeliveryAttempt"("endpointId", "outcome", "completedAt");
 
 CREATE INDEX "ClientWebhookAttempt_delivery_created_idx"
 ON "ClientWebhookDeliveryAttempt"("deliveryId", "createdAt");
