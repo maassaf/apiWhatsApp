@@ -127,11 +127,28 @@ function isPublicIpv6(address: string): boolean {
   if (address.startsWith("fc") || address.startsWith("fd")) return false;
   if (/^fe[89a-f]/u.test(address)) return false;
   if (address.startsWith("ff")) return false;
-  if (address === "2001::" || address.startsWith("2001:0:")) return false;
-  if (address === "2001:2::" || address.startsWith("2001:2:")) return false;
+  if (
+    address === "2001::"
+    || address.startsWith("2001::")
+    || address.startsWith("2001:0:")
+  ) {
+    return false;
+  }
+  if (
+    address === "2001:2::"
+    || address.startsWith("2001:2::")
+    || address.startsWith("2001:2:0:")
+  ) {
+    return false;
+  }
   if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
   if (address === "2002::" || address.startsWith("2002:")) return false;
-  if (address === "3fff::" || address.startsWith("3fff:")) return false;
+  if (
+    address === "3fff::"
+    || /^3fff:[0-9a-f]{1,3}(?::|$)/u.test(address)
+  ) {
+    return false;
+  }
   if (address === "5f00::" || address.startsWith("5f00:")) return false;
 
   return true;
