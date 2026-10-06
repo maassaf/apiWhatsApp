@@ -45,9 +45,10 @@ export class ClientWebhookHttpService {
 
     const url = new URL(normalized);
     const hostname = stripIpv6Brackets(url.hostname);
+    const dnsBudgetMs = this.remainingBudgetMs(deadline);
     const addresses = await this.withTimeout(
       this.resolveAddresses(hostname),
-      this.remainingBudgetMs(deadline),
+      dnsBudgetMs,
       "Client webhook DNS resolution timed out",
     );
     const allowPrivate = process.env.NODE_ENV === "test";
