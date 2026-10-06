@@ -30,6 +30,9 @@ export class ClientWebhookHttpService {
     body: string,
     headers: Record<string, string>,
   ): Promise<number> {
+    const timeoutMs = this.timeoutMs();
+    const deadline = Date.now() + timeoutMs;
+
     let normalized: string;
     try {
       normalized = normalizeClientWebhookUrl(urlValue);
@@ -42,7 +45,11 @@ export class ClientWebhookHttpService {
 
     const url = new URL(normalized);
     const hostname = stripIpv6Brackets(url.hostname);
-    const addresses = await this.resolveAddresses(hostname);
+    const addresses = await this.withTimeout(
+      this.resolveAddresses(hostname),
+      this.remainingBudgetMs(deadline),
+      "Client webhook DNS resolution timed out",
+    );
     const allowPrivate = process.env.NODE_ENV === "test";
 
     if (
@@ -65,7 +72,14 @@ export class ClientWebhookHttpService {
       );
     }
 
-    return this.requestPinned(url, hostname, address, body, headers);
+    return this.requestPinned(
+      url,
+      hostname,
+      address,
+      body,
+      headers,
+      this.remainingBudgetMs(deadline),
+    );
   }
 
   private async resolveAddresses(hostname: string): Promise<string[]> {
@@ -100,8 +114,8 @@ export class ClientWebhookHttpService {
     address: string,
     body: string,
     headers: Record<string, string>,
+    timeoutMs: number,
   ): Promise<number> {
-    const timeoutMs = this.timeoutMs();
     const secure = url.protocol === "https:";
     const port = url.port ? Number(url.port) : secure ? 443 : 80;
 
@@ -165,6 +179,41 @@ export class ClientWebhookHttpService {
       });
 
       request.end(body);
+    });
+  }
+
+  private remainingBudgetMs(deadline: number): number {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new ClientWebhookHttpError(
+        "Client webhook request timed out",
+        true,
+      );
+    }
+    return remaining;
+  }
+
+  private withTimeout<T>(
+    operation: Promise<T>,
+    timeoutMs: number,
+    message: string,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new ClientWebhookHttpError(message, true));
+      }, timeoutMs);
+      timer.unref();
+
+      operation.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
     });
   }
 
