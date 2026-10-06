@@ -183,7 +183,7 @@ describe("isolated VPS test scaffold", () => {
     expect(verify).toContain(
       "npm ci --include=dev --include=peer --include=optional --ignore-scripts",
     );
-    expect(verify).toContain("npm run prisma:deploy && npm run test:integration:ci");
+    expect(compose).toContain("npm run prisma:deploy && npm run test:integration:ci");
     expect(verify).toContain("docker-production-config-smoke.sh");
     expect(verify).toContain("down --volumes --remove-orphans");
 

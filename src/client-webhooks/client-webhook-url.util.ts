@@ -143,11 +143,14 @@ function isPublicIpv6(address: string): boolean {
   }
   if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
   if (address === "2002::" || address.startsWith("2002:")) return false;
-  if (
-    address === "3fff::"
-    || /^3fff:[0-9a-f]{1,3}(?::|$)/u.test(address)
-  ) {
-    return false;
+  const documentation3fff = /^3fff:([0-9a-f]{0,4})(?::|$)/u.exec(address);
+  if (documentation3fff) {
+    const secondHextet = documentation3fff[1]
+      ? Number.parseInt(documentation3fff[1], 16)
+      : 0;
+    if (secondHextet <= 0x0fff) {
+      return false;
+    }
   }
   if (address === "5f00::" || address.startsWith("5f00:")) return false;
 
