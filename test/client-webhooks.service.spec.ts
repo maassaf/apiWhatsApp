@@ -261,6 +261,34 @@ describe("ClientWebhooksService", () => {
     );
   });
 
+  it("reports NO_EVIDENCE when deliveries exist but no completed outcome exists yet", async () => {
+    queryRaw.mockResolvedValue([
+      {
+        id: endpoint.id,
+        active: true,
+        deliveriesTotal: 3,
+        pending: 3,
+        due: 2,
+        leased: 1,
+        delivered: 0,
+        failed: 0,
+        failed24h: 0,
+        lastDeliveredAt: null,
+        lastFailedAt: null,
+      },
+    ]);
+
+    await expect(
+      service.healthEvidence(principal.tenantId, endpoint.id),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        status: "NO_EVIDENCE",
+        deliveriesTotal: 3,
+        pending: 3,
+      }),
+    );
+  });
+
   it("distinguishes inactive endpoints and active endpoints with no delivery evidence", async () => {
     queryRaw.mockResolvedValueOnce([
       {
