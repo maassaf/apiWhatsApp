@@ -52,6 +52,7 @@ describe("ClientWebhookDeliveriesService", () => {
     endpointId: "0f720b60-33f5-4bdf-996d-ad6b8876e3ce",
     eventType: "message.delivered",
     sourceEventKey: "wamid.1:DELIVERED:1700000000",
+    signingSecretVersion: 4,
     attemptCount: 3,
     nextAttemptAt: new Date("2026-10-06T00:00:00.000Z"),
     processingLeaseUntil: null,
@@ -208,6 +209,8 @@ describe("ClientWebhookDeliveriesService", () => {
         state: ClientWebhookDeliveryState.PENDING,
       }),
     );
+    const resetData = deliveryUpdateMany.mock.calls[0]?.[0]?.data;
+    expect(resetData).not.toHaveProperty("signingSecretVersion");
 
     const auditPayload = JSON.stringify(auditCreate.mock.calls[0]?.[0]);
     expect(auditPayload).toContain("client_webhook.delivery_redriven");
