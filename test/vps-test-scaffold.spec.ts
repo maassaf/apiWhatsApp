@@ -83,7 +83,8 @@ describe("isolated VPS test scaffold", () => {
     const preflight = read("preflight.sh");
 
     const preflightPosition = deploy.indexOf('"$SCRIPT_DIR/preflight.sh"');
-    const buildPosition = deploy.indexOf('"\${compose[@]}" build --pull migrate api');
+    const verifyPosition = deploy.indexOf('"$SCRIPT_DIR/verify-candidate.sh"');
+    const buildPosition = deploy.indexOf('"${compose[@]}" build --pull migrate');
     expect(preflightPosition).toBeGreaterThan(0);
     expect(verifyPosition).toBeGreaterThan(preflightPosition);
     expect(buildPosition).toBeGreaterThan(verifyPosition);
