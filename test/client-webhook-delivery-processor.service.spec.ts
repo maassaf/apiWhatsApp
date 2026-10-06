@@ -11,6 +11,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const queryRaw = jest.fn();
   const endpointFindUnique = jest.fn();
   const deliveryUpdateMany = jest.fn();
+  const deliveryFindUnique = jest.fn();
   const attemptCreate = jest.fn();
   const attemptCreateMany = jest.fn();
   const transaction = jest.fn();
@@ -19,7 +20,10 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const configGet = jest.fn();
 
   const transactionClient = {
-    clientWebhookDelivery: { updateMany: deliveryUpdateMany },
+    clientWebhookDelivery: {
+      updateMany: deliveryUpdateMany,
+      findUnique: deliveryFindUnique,
+    },
     clientWebhookDeliveryAttempt: {
       create: attemptCreate,
       createMany: attemptCreateMany,
@@ -423,6 +427,20 @@ describe("ClientWebhookDeliveryProcessorService", () => {
         skipDuplicates: true,
       });
     }
+  });
+
+  it("does not write SUPERSEDED evidence when the delivery was cascade-deleted", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+    deliveryFindUnique.mockResolvedValue(null);
+
+    await privateService.processDelivery(delivery);
+
+    expect(deliveryFindUnique).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      select: { id: true },
+    });
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).not.toHaveBeenCalled();
   });
 
   it("fails terminally when the configured attempt limit is exhausted", async () => {
