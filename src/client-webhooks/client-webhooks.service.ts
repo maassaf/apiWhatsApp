@@ -304,8 +304,13 @@ export class ClientWebhooksService {
   }
 
   private maxActiveEndpoints(): number {
+    const raw = this.config.get(
+      "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT",
+    );
     const value = Number(
-      this.config.get("CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") ?? 25,
+      raw === undefined || raw === null || String(raw).trim() === ""
+        ? 25
+        : raw,
     );
     if (!Number.isInteger(value) || value < 1 || value > 100) {
       throw new ServiceUnavailableException(
@@ -316,8 +321,11 @@ export class ClientWebhooksService {
   }
 
   private maxTotalEndpoints(): number {
+    const raw = this.config.get("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT");
     const value = Number(
-      this.config.get("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") ?? 100,
+      raw === undefined || raw === null || String(raw).trim() === ""
+        ? 100
+        : raw,
     );
     if (!Number.isInteger(value) || value < 1 || value > 1000) {
       throw new ServiceUnavailableException(
