@@ -4,6 +4,8 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    mem_limit: ${POSTGRES_MEMORY_LIMIT:-1g}
+    cpus: "${POSTGRES_CPU_LIMIT:-1.0}"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-api_whatsapp_test}
       POSTGRES_USER: ${POSTGRES_USER:-apiwhatsapp}
@@ -21,6 +23,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    mem_limit: ${REDIS_MEMORY_LIMIT:-512m}
+    cpus: "${REDIS_CPU_LIMIT:-0.5}"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -33,6 +37,8 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     restart: unless-stopped
+    mem_limit: ${RABBITMQ_MEMORY_LIMIT:-1g}
+    cpus: "${RABBITMQ_CPU_LIMIT:-1.0}"
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-apiwhatsapp}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
@@ -50,6 +56,8 @@ services:
     build:
       context: ../..
       target: build
+    mem_limit: ${MIGRATE_MEMORY_LIMIT:-1536m}
+    cpus: "${MIGRATE_CPU_LIMIT:-2.0}"
     env_file:
       - runtime.env
     environment:
@@ -66,6 +74,8 @@ services:
 
   api:
     image: apiwhatsapp-test:${APP_REVISION:?APP_REVISION is required}
+    mem_limit: ${API_MEMORY_LIMIT:-1g}
+    cpus: "${API_CPU_LIMIT:-1.0}"
     build:
       context: ../..
       target: runtime
@@ -106,6 +116,8 @@ services:
   worker:
     image: apiwhatsapp-test:${APP_REVISION:?APP_REVISION is required}
     restart: unless-stopped
+    mem_limit: ${WORKER_MEMORY_LIMIT:-1g}
+    cpus: "${WORKER_CPU_LIMIT:-1.0}"
     command: ["node", "dist/worker.js"]
     env_file:
       - runtime.env
