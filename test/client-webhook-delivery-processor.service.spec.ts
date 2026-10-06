@@ -98,6 +98,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     attemptCreate.mockResolvedValue({});
     attemptCreateMany.mockResolvedValue({ count: 1 });
     deliveryUpdateMany.mockResolvedValue({ count: 1 });
+    staleParentQueryRaw.mockResolvedValue([{ id: delivery.id }]);
     configGet.mockReturnValue(undefined);
     queryRaw.mockResolvedValue([]);
     endpointFindUnique.mockResolvedValue(endpoint);
