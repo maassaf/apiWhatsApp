@@ -117,8 +117,9 @@ model Tenant {
   conversationNotes ConversationNote[]
   mediaAssets       MediaAsset[]
   cannedResponses        InboxCannedResponse[]
-  clientWebhookEndpoints  ClientWebhookEndpoint[]
-  clientWebhookDeliveries ClientWebhookDelivery[]
+  clientWebhookEndpoints       ClientWebhookEndpoint[]
+  clientWebhookDeliveries      ClientWebhookDelivery[]
+  clientWebhookSigningSecrets  ClientWebhookSigningSecret[]
 }
 
 model ApiKey {
@@ -168,12 +169,14 @@ model ClientWebhookEndpoint {
   secretCiphertext String
   secretIv         String
   secretTag        String
+  secretVersion    Int      @default(1)
   events           String[]
   active           Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries       ClientWebhookDelivery[]
+  retiredSecrets   ClientWebhookSigningSecret[]
 
   @@unique([tenantId, name])
   @@index([tenantId, active, updatedAt])
@@ -186,6 +189,7 @@ model ClientWebhookDelivery {
   eventType            String                @db.VarChar(80)
   sourceEventKey       String                @db.VarChar(512)
   payload              Json
+  signingSecretVersion Int                   @default(1)
   attemptCount         Int                   @default(0)
   nextAttemptAt        DateTime              @default(now())
   processingLeaseUntil DateTime?
@@ -202,6 +206,24 @@ model ClientWebhookDelivery {
   @@index([deliveredAt, failedAt, nextAttemptAt, processingLeaseUntil, createdAt])
   @@index([tenantId, createdAt])
   @@index([endpointId, createdAt])
+}
+
+model ClientWebhookSigningSecret {
+  id               String                @id @default(uuid()) @db.Uuid
+  tenantId         String                @db.Uuid
+  endpointId       String                @db.Uuid
+  version          Int
+  secretCiphertext String
+  secretIv         String
+  secretTag        String
+  retiredAt        DateTime              @default(now())
+  createdAt        DateTime              @default(now())
+  tenant           Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  endpoint         ClientWebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([endpointId, version], map: "ClientWebhookSigningSecret_endpoint_version_key")
+  @@index([tenantId, retiredAt], map: "ClientWebhookSigningSecret_tenant_retired_idx")
+  @@index([endpointId, retiredAt], map: "ClientWebhookSigningSecret_endpoint_retired_idx")
 }
 
 model WhatsAppPhoneNumber {
