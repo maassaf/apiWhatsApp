@@ -160,19 +160,37 @@ export class ClientWebhooksService {
           )::int AS "failed",
           (
             SELECT COUNT(*)::int
-            FROM "ClientWebhookDeliveryAttempt" AS a
-            WHERE a."endpointId" = e."id"
-              AND a."tenantId" = e."tenantId"
-              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
-              AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+            FROM (
+              SELECT a."id"
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."endpointId" = e."id"
+                AND a."tenantId" = e."tenantId"
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+              UNION ALL
+              SELECT legacy."id"
+              FROM "ClientWebhookDelivery" AS legacy
+              WHERE legacy."endpointId" = e."id"
+                AND legacy."tenantId" = e."tenantId"
+                AND legacy."failedAt" >= NOW() - INTERVAL '24 hours'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM "ClientWebhookDeliveryAttempt" AS existing
+                  WHERE existing."deliveryId" = legacy."id"
+                    AND existing."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                )
+            ) AS failure_evidence
           ) AS "failed24h",
           MAX(d."deliveredAt") AS "lastDeliveredAt",
-          (
-            SELECT MAX(a."completedAt")
-            FROM "ClientWebhookDeliveryAttempt" AS a
-            WHERE a."endpointId" = e."id"
-              AND a."tenantId" = e."tenantId"
-              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+          GREATEST(
+            MAX(d."failedAt"),
+            (
+              SELECT MAX(a."completedAt")
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."endpointId" = e."id"
+                AND a."tenantId" = e."tenantId"
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+            )
           ) AS "lastFailedAt"
         FROM "ClientWebhookEndpoint" AS e
         LEFT JOIN "ClientWebhookDelivery" AS d
