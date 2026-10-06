@@ -37,6 +37,8 @@ The initial contract reserves these event families:
 
 A subscription must select at least one supported event.
 
+Campaign lifecycle events are emitted only when the durable campaign state transition succeeds. `campaign.started` is emitted once when a campaign first becomes RUNNING, whether immediately, by scheduled promotion, or by first resume. `campaign.completed`, `campaign.cancelled`, and `campaign.failed` use stable logical source-event keys so a repeated operation cannot create a second logical event. Pause/resume after a campaign has already started does not emit another started event.
+
 ## Signing contract
 
 Delivery uses HMAC-SHA256 over:
