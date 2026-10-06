@@ -709,6 +709,8 @@ describe("client webhook end-to-end certification", () => {
           eventType: ClientWebhookEventType.MESSAGE_SUBMITTED,
           sourceEventKey: `legacy-failure-${Date.now()}`,
           payload: {
+          version: 1,
+            version: 1,
             id: "legacy-failure",
             type: ClientWebhookEventType.MESSAGE_SUBMITTED,
             createdAt: failedAt.toISOString(),
@@ -827,6 +829,8 @@ describe("client webhook end-to-end certification", () => {
         signingSecretVersion: beforeRotation.secretVersion,
         nextAttemptAt: new Date(Date.now() + 60 * 60 * 1000),
         payload: {
+          version: 1,
+            version: 1,
           id: preRotationKey,
           type: ClientWebhookEventType.MESSAGE_SUBMITTED,
           createdAt: new Date().toISOString(),
