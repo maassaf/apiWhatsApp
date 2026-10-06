@@ -117,8 +117,9 @@ model Tenant {
   conversationNotes ConversationNote[]
   mediaAssets       MediaAsset[]
   cannedResponses        InboxCannedResponse[]
-  clientWebhookEndpoints  ClientWebhookEndpoint[]
-  clientWebhookDeliveries ClientWebhookDelivery[]
+  clientWebhookEndpoints        ClientWebhookEndpoint[]
+  clientWebhookDeliveries       ClientWebhookDelivery[]
+  clientWebhookDeliveryAttempts ClientWebhookDeliveryAttempt[]
 }
 
 model ApiKey {
@@ -174,6 +175,7 @@ model ClientWebhookEndpoint {
   updatedAt        DateTime @updatedAt
   tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries       ClientWebhookDelivery[]
+  deliveryAttempts ClientWebhookDeliveryAttempt[]
 
   @@unique([tenantId, name])
   @@index([tenantId, active, updatedAt])
@@ -187,6 +189,7 @@ model ClientWebhookDelivery {
   sourceEventKey       String                @db.VarChar(512)
   payload              Json
   attemptCount         Int                   @default(0)
+  redriveCount         Int                   @default(0)
   nextAttemptAt        DateTime              @default(now())
   processingLeaseUntil DateTime?
   deliveredAt          DateTime?
@@ -197,11 +200,42 @@ model ClientWebhookDelivery {
   updatedAt            DateTime              @updatedAt
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   endpoint             ClientWebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  attempts             ClientWebhookDeliveryAttempt[]
 
   @@unique([endpointId, eventType, sourceEventKey])
   @@index([deliveredAt, failedAt, nextAttemptAt, processingLeaseUntil, createdAt])
   @@index([tenantId, createdAt])
   @@index([endpointId, createdAt])
+}
+
+enum ClientWebhookDeliveryAttemptOutcome {
+  SUCCESS
+  RETRY_SCHEDULED
+  FAILED_TERMINAL
+}
+
+model ClientWebhookDeliveryAttempt {
+  id               String                              @id @default(uuid()) @db.Uuid
+  tenantId         String                              @db.Uuid
+  endpointId       String                              @db.Uuid
+  deliveryId       String                              @db.Uuid
+  redriveSequence  Int
+  attemptNumber    Int
+  outcome          ClientWebhookDeliveryAttemptOutcome
+  startedAt        DateTime
+  completedAt      DateTime
+  durationMs       Int
+  responseStatus   Int?
+  errorSummary     String?                             @db.VarChar(1000)
+  createdAt        DateTime                            @default(now())
+  tenant           Tenant                              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  endpoint         ClientWebhookEndpoint               @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  delivery         ClientWebhookDelivery               @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, redriveSequence, attemptNumber])
+  @@index([tenantId, createdAt])
+  @@index([endpointId, createdAt])
+  @@index([deliveryId, createdAt])
 }
 
 model WhatsAppPhoneNumber {
