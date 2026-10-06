@@ -116,6 +116,9 @@ describe("OperationsService", () => {
     expect(clientWebhookSql).toContain(
       "'FAILED_TERMINAL'::\"ClientWebhookDeliveryAttemptOutcome\"",
     );
+    expect(clientWebhookSql).toContain('"ClientWebhookDelivery" AS legacy');
+    expect(clientWebhookSql).toContain("NOT EXISTS");
+    expect(clientWebhookSql).toContain('MAX(d."failedAt")');
 
     expect(snapshot.messages.total).toBe(10);
     expect(snapshot.messages.byStatus.QUEUED).toBe(4);
