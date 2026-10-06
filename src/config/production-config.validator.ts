@@ -295,7 +295,7 @@ function validateApiProductionConfigOnly(config: EnvironmentConfig, issues: Vali
   validateInteger(
     config,
     issues,
-    "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT",
+    "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT",
     1,
     100,
   );
