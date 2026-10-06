@@ -5,6 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import {
   auditLogData,
   changedFields,
@@ -31,6 +32,7 @@ export class ClientWebhooksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly secrets: ClientWebhookSecretService,
+    private readonly config: ConfigService,
   ) {}
 
   async create(
@@ -42,11 +44,28 @@ export class ClientWebhooksService {
     const name = this.normalizeName(dto.name);
     const url = this.normalizeUrl(dto.url);
     const events = [...dto.events].sort();
+    const maxEndpoints = this.maxEndpoints();
     const signingSecret = this.secrets.generateSigningSecret();
     const encrypted = this.encryptSecret(signingSecret);
 
     try {
       const endpoint = await this.prisma.$transaction(async (transaction) => {
+        await transaction.$queryRaw<Array<{ locked: number }>>(Prisma.sql`
+          SELECT 1::integer AS "locked"
+          FROM pg_advisory_xact_lock(
+            hashtextextended(${`client-webhook-endpoints:${actor.tenantId}`}, 0)
+          )
+        `);
+
+        const endpointCount = await transaction.clientWebhookEndpoint.count({
+          where: { tenantId: actor.tenantId },
+        });
+        if (endpointCount >= maxEndpoints) {
+          throw new ConflictException(
+            `Client webhook endpoint limit reached (${maxEndpoints})`,
+          );
+        }
+
         const created = await transaction.clientWebhookEndpoint.create({
           data: {
             tenantId: actor.tenantId,
@@ -248,6 +267,18 @@ export class ClientWebhooksService {
       createdAt: endpoint.createdAt,
       updatedAt: endpoint.updatedAt,
     };
+  }
+
+  private maxEndpoints(): number {
+    const value = Number(
+      this.config.get("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") ?? 25,
+    );
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      throw new ServiceUnavailableException(
+        "Client webhook endpoint limit configuration is invalid",
+      );
+    }
+    return value;
   }
 
   private normalizeName(value: string): string {
