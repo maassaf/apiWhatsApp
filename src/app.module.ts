@@ -4,6 +4,7 @@ import { ApiKeysModule } from "./api-keys/api-keys.module.js";
 import { AuditModule } from "./audit/audit.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
+import { ClientWebhooksModule } from "./client-webhooks/client-webhooks.module.js";
 import { CannedResponsesModule } from "./canned-responses/canned-responses.module.js";
 import { validateApiProductionConfig } from "./config/production-config.validator.js";
 import { ContactsModule } from "./contacts/contacts.module.js";
@@ -34,6 +35,7 @@ import { WebhooksModule } from "./webhooks/webhooks.module.js";
     PhoneNumbersModule,
     TemplatesModule,
     CampaignsModule,
+    ClientWebhooksModule,
     CannedResponsesModule,
     QueueModule,
     OutboxModule,

@@ -22,6 +22,8 @@ export enum ApiScope {
   API_KEYS_READ = "api_keys:read",
   API_KEYS_WRITE = "api_keys:write",
   AUDIT_READ = "audit:read",
+  CLIENT_WEBHOOKS_READ = "client_webhooks:read",
+  CLIENT_WEBHOOKS_WRITE = "client_webhooks:write",
 }
 
 export const DEFAULT_API_SCOPES: ApiScope[] = Object.values(ApiScope);
