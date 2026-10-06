@@ -12,6 +12,7 @@ function sharedProductionConfig(): Record<string, unknown> {
     META_GRAPH_API_VERSION: "v24.0",
     APP_REVISION: "a".repeat(40),
     SECRET_FILE_ROOTS: "/run/secrets/api-whatsapp,/mnt/runtime-secrets",
+    CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"),
   };
 }
 
@@ -107,6 +108,59 @@ describe("production configuration validator", () => {
     expect(message).toContain("META_GRAPH_API_BASE_URL: must not contain query parameters or fragments");
     expect(message).not.toContain("password");
     expect(message).not.toContain("token=secret");
+  });
+
+  it("requires a canonical 32-byte client webhook encryption key without leaking it", () => {
+    const missing = sharedProductionConfig();
+    delete missing.CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY;
+    expect(errorMessage(() => validateWorkerProductionConfig(missing))).toContain(
+      "CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY: is required",
+    );
+
+    const invalid = sharedProductionConfig();
+    invalid.CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY = "not-a-valid-secret-value";
+    const message = errorMessage(() => validateWorkerProductionConfig(invalid));
+    expect(message).toContain(
+      "CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY: must be a base64-encoded 32-byte key",
+    );
+    expect(message).not.toContain("not-a-valid-secret-value");
+  });
+
+  it("validates bounded client webhook worker controls", () => {
+    const config = sharedProductionConfig();
+    config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "499";
+    config.CLIENT_WEBHOOK_PROCESSOR_INTERVAL_MS = "249";
+    config.CLIENT_WEBHOOK_PROCESSOR_BATCH_SIZE = "0";
+    config.CLIENT_WEBHOOK_PROCESSOR_LEASE_MS = "4999";
+    config.CLIENT_WEBHOOK_MAX_ATTEMPTS = "51";
+
+    const message = errorMessage(() => validateWorkerProductionConfig(config));
+    expect(message).toContain("CLIENT_WEBHOOK_HTTP_TIMEOUT_MS");
+    expect(message).toContain("CLIENT_WEBHOOK_PROCESSOR_INTERVAL_MS");
+    expect(message).toContain("CLIENT_WEBHOOK_PROCESSOR_BATCH_SIZE");
+    expect(message).toContain("CLIENT_WEBHOOK_PROCESSOR_LEASE_MS");
+    expect(message).toContain("CLIENT_WEBHOOK_MAX_ATTEMPTS");
+  });
+
+  it("rejects a delivery lease that can expire before the HTTP timeout", () => {
+    const config = sharedProductionConfig();
+    config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "30000";
+    config.CLIENT_WEBHOOK_PROCESSOR_LEASE_MS = "30000";
+
+    expect(errorMessage(() => validateWorkerProductionConfig(config))).toContain(
+      "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS: must be greater than CLIENT_WEBHOOK_HTTP_TIMEOUT_MS",
+    );
+  });
+
+  it("accepts valid custom client webhook worker controls", () => {
+    const config = sharedProductionConfig();
+    config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "5000";
+    config.CLIENT_WEBHOOK_PROCESSOR_INTERVAL_MS = "500";
+    config.CLIENT_WEBHOOK_PROCESSOR_BATCH_SIZE = "100";
+    config.CLIENT_WEBHOOK_PROCESSOR_LEASE_MS = "30000";
+    config.CLIENT_WEBHOOK_MAX_ATTEMPTS = "8";
+
+    expect(validateWorkerProductionConfig(config)).toBe(config);
   });
 
   it("validates mounted secret root syntax when explicitly configured", () => {
