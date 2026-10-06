@@ -229,7 +229,7 @@ export class ClientWebhookDeliveryProcessorService
   ): Promise<void> {
     const delayMs = this.retryDelayMs(delivery.id, delivery.attemptCount);
 
-    await this.persistOutcome(
+    const persisted = await this.persistOutcome(
       delivery,
       attemptStartedAt,
       ClientWebhookDeliveryAttemptOutcome.RETRY_SCHEDULED,
