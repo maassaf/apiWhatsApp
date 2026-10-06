@@ -90,9 +90,9 @@ Required scope: client_webhooks:read
 The response contains bounded delivery counters, last success/failure timestamps, recent terminal failures, and one derived state:
 
 - `INACTIVE` — subscription disabled;
-- `NO_EVIDENCE` — active but no delivery attempt has completed yet;
+- `NO_EVIDENCE` — active but no successful or terminal delivery outcome has completed yet, including when deliveries are still pending or retrying;
 - `HEALTHY` — durable evidence exists and the latest relevant outcome is not a recent terminal failure;
-- `DEGRADED` — at least one terminal failure occurred in the last 24 hours and the latest failure is not followed by a later success.
+- `DEGRADED` — the latest completed outcome is a terminal failure; it remains degraded until a later successful delivery. The separate `failed24h` counter reports recency and may return to zero without changing that unrecovered state.
 
 Health evidence never returns signing secrets, encrypted secret fields, raw webhook payloads, response bodies, or dynamic request headers. Customer endpoint health does not participate in global application readiness: `/api/health/ready` remains an infrastructure probe for dependencies controlled by apiWhatsApp.
 
