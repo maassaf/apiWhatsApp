@@ -4,6 +4,8 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { performance } from "node:perf_hooks";
 import request from "supertest";
+import { ClientWebhookEventType } from "../../src/client-webhooks/client-webhook.types.js";
+import { CampaignsService } from "../../src/campaigns/campaigns.service.js";
 import {
   CampaignRecipientStatus,
   CampaignStatus,
@@ -246,6 +248,10 @@ describe("campaign and webhook burst integration", () => {
   let metaServer: Server;
   let tenantId: string;
   let campaignId: string;
+  let senderId: string;
+  let templateId: string;
+  let clientWebhookEndpointId: string;
+  let campaignsService: CampaignsService;
   let marker: string;
   let senderProviderId: string;
   let wabaId: string;
@@ -296,6 +302,7 @@ describe("campaign and webhook burst integration", () => {
     process.env.OUTBOUND_MESSAGE_LEASE_MS = "5000";
     process.env.DEFAULT_OUTBOUND_RATE_LIMIT_PER_SECOND = "500";
     process.env.CAMPAIGN_PROCESSOR_INTERVAL_MS = "250";
+    process.env.CLIENT_WEBHOOK_PROCESSOR_INTERVAL_MS = "60000";
     process.env.CAMPAIGN_PROCESSOR_BATCH_SIZE = "1";
     process.env.CAMPAIGN_PROCESSOR_LEASE_MS = "5000";
     process.env.WEBHOOK_PROCESSOR_INTERVAL_MS = "250";
@@ -319,6 +326,7 @@ describe("campaign and webhook burst integration", () => {
     await app.listen(0, "127.0.0.1");
     worker = await NestFactory.createApplicationContext(WorkerModule, { logger: false });
     prisma = app.get(PrismaService);
+    campaignsService = app.get(CampaignsService);
 
     const suffix = `${process.pid}-${Date.now()}`;
     const tenant = await prisma.tenant.create({
@@ -343,6 +351,7 @@ describe("campaign and webhook burst integration", () => {
         isDefault: true,
       },
     });
+    senderId = sender.id;
 
     const template = await prisma.messageTemplate.create({
       data: {
@@ -355,6 +364,23 @@ describe("campaign and webhook burst integration", () => {
         status: "APPROVED",
       },
     });
+    templateId = template.id;
+
+    const endpoint = await prisma.clientWebhookEndpoint.create({
+      data: {
+        tenantId,
+        name: "Campaign lifecycle integration",
+        url: "https://hooks.example.invalid/campaign-lifecycle",
+        secretCiphertext: "integration-not-delivered",
+        secretIv: "integration-not-delivered",
+        secretTag: "integration-not-delivered",
+        events: [
+          ClientWebhookEventType.CAMPAIGN_STARTED,
+          ClientWebhookEventType.CAMPAIGN_COMPLETED,
+        ],
+      },
+    });
+    clientWebhookEndpointId = endpoint.id;
 
     const contacts = [];
     for (let index = 0; index < RECIPIENT_COUNT; index += 1) {
@@ -420,6 +446,7 @@ describe("campaign and webhook burst integration", () => {
           await cleanup.outboxEvent.deleteMany({ where: { aggregateId: { in: messageIds } } });
           await cleanup.message.deleteMany({ where: { id: { in: messageIds } } });
         }
+        await cleanup.clientWebhookEndpoint.deleteMany({ where: { tenantId } });
         await cleanup.campaign.deleteMany({ where: { tenantId } });
         await cleanup.conversationNote.deleteMany({ where: { tenantId } });
         await cleanup.conversation.deleteMany({ where: { tenantId } });
@@ -521,6 +548,21 @@ describe("campaign and webhook burst integration", () => {
     expect(campaign.failedRecipients).toBe(0);
     expect(campaign.cancelledRecipients).toBe(0);
 
+    await expect(
+      prisma.clientWebhookDelivery.findFirstOrThrow({
+        where: {
+          tenantId,
+          endpointId: clientWebhookEndpointId,
+          eventType: ClientWebhookEventType.CAMPAIGN_COMPLETED,
+          sourceEventKey: `campaign:${campaignId}:campaign.completed`,
+        },
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        sourceEventKey: `campaign:${campaignId}:campaign.completed`,
+      }),
+    );
+
     expect(recipients).toHaveLength(RECIPIENT_COUNT);
     expect(recipients.every((recipient) => recipient.status === CampaignRecipientStatus.QUEUED)).toBe(true);
     expect(recipients.every((recipient) => recipient.attemptCount === 1)).toBe(true);
@@ -541,5 +583,48 @@ describe("campaign and webhook burst integration", () => {
     expect(conversations).toHaveLength(RECIPIENT_COUNT);
     expect(conversations.reduce((sum, conversation) => sum + conversation.unreadCount, 0)).toBe(WEBHOOK_BURST);
     expect(providerCalls).toBe(RECIPIENT_COUNT);
+
+    const scheduled = await prisma.campaign.create({
+      data: {
+        tenantId,
+        senderId,
+        templateId,
+        name: "Scheduled lifecycle integration",
+        status: CampaignStatus.SCHEDULED,
+        audience: { allOptedIn: true },
+        snapshotAt: new Date(),
+        scheduledAt: new Date(Date.now() - 1000),
+        totalRecipients: 1,
+      },
+    });
+
+    await expect(
+      campaignsService.promoteScheduledCampaigns(new Date()),
+    ).resolves.toBeGreaterThanOrEqual(1);
+
+    await expect(
+      prisma.campaign.findUniqueOrThrow({
+        where: { id: scheduled.id },
+        select: { status: true, startedAt: true },
+      }),
+    ).resolves.toEqual({
+      status: CampaignStatus.RUNNING,
+      startedAt: expect.any(Date),
+    });
+
+    await expect(
+      prisma.clientWebhookDelivery.findFirstOrThrow({
+        where: {
+          tenantId,
+          endpointId: clientWebhookEndpointId,
+          eventType: ClientWebhookEventType.CAMPAIGN_STARTED,
+          sourceEventKey: `campaign:${scheduled.id}:campaign.started`,
+        },
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        sourceEventKey: `campaign:${scheduled.id}:campaign.started`,
+      }),
+    );
   });
 });
