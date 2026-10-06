@@ -37,6 +37,16 @@ describe("MetricsService", () => {
       ])
       .mockResolvedValueOnce([
         { pending: 5, due: 4, leased: 1, oldestPendingAgeSeconds: 60 },
+      ])
+      .mockResolvedValueOnce([
+        {
+          pending: 7,
+          due: 5,
+          leased: 2,
+          delivered: 31,
+          failed: 4,
+          oldestPendingAgeSeconds: 75,
+        },
       ]);
   });
 
@@ -61,6 +71,14 @@ describe("MetricsService", () => {
     expect(output).toContain("api_whatsapp_outbox_oldest_pending_age_seconds 120");
     expect(output).toContain("api_whatsapp_webhook_pending 5");
     expect(output).toContain("api_whatsapp_webhook_oldest_pending_age_seconds 60");
+    expect(output).toContain("api_whatsapp_client_webhook_pending 7");
+    expect(output).toContain("api_whatsapp_client_webhook_due 5");
+    expect(output).toContain("api_whatsapp_client_webhook_leased 2");
+    expect(output).toContain(
+      "api_whatsapp_client_webhook_oldest_pending_age_seconds 75",
+    );
+    expect(output).toContain("api_whatsapp_client_webhook_delivered 31");
+    expect(output).toContain("api_whatsapp_client_webhook_failed 4");
 
     expect(output).not.toContain("tenantId");
     expect(output).not.toContain("phone");
