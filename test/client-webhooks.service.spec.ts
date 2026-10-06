@@ -315,6 +315,37 @@ describe("ClientWebhooksService", () => {
     expect(endpointCreate).not.toHaveBeenCalled();
   });
 
+  it("uses default endpoint caps when configured values are blank", async () => {
+    configGet.mockImplementation((name: string) => {
+      if (
+        name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT"
+        || name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT"
+      ) {
+        return "   ";
+      }
+      return undefined;
+    });
+    endpointCount
+      .mockResolvedValueOnce(24)
+      .mockResolvedValueOnce(24);
+    endpointCreate.mockResolvedValue(endpoint);
+
+    await expect(
+      service.create(principal, {
+        name: "Default cap",
+        url: "https://hooks.example.com/default-cap",
+        events: [ClientWebhookEventType.MESSAGE_RECEIVED],
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        id: endpoint.id,
+        signingSecret: "one-time-signing-secret",
+      }),
+    );
+
+    expect(endpointCreate).toHaveBeenCalledTimes(1);
+  });
+
   it("lists only the requested tenant with a secret-free projection", async () => {
     endpointFindMany.mockResolvedValue([]);
 
