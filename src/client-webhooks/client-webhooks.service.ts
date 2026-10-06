@@ -450,7 +450,7 @@ export class ClientWebhooksService {
 
   private maxEndpoints(): number {
     const value = Number(
-      this.config.get("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") ?? 25,
+      this.config.get("CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") ?? 25,
     );
     if (!Number.isInteger(value) || value < 1 || value > 100) {
       throw new ServiceUnavailableException(
