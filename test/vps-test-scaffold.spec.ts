@@ -66,11 +66,26 @@ describe("isolated VPS test scaffold", () => {
     "bootstrap-test-tenant.sh",
     "down.sh",
     "init-runtime-env.sh",
+    "certify.sh",
   ])("keeps %s executable in git", (script) => {
     const path = fileURLToPath(
       new URL(`../ops/test-vps/${script}`, import.meta.url),
     );
     expect(statSync(path).mode & 0o111).not.toBe(0);
+  });
+
+  it("keeps certification API keys ephemeral and out of repository state", () => {
+    const certify = read("certify.sh");
+    expect(certify).toContain(
+      ': "${CERTIFICATION_API_KEY:?Export CERTIFICATION_API_KEY',
+    );
+    expect(certify).toContain("-e CERTIFICATION_API_KEY");
+    expect(certify).not.toContain("runtime.env=");
+    expect(certify).not.toContain("CERTIFICATION_API_KEY >>");
+    expect(certify).not.toContain("CERTIFICATION_API_KEY=");
+    expect(certify).toContain(
+      "CERTIFICATION_EXPECTED_REVISION=$APP_REVISION",
+    );
   });
 
   it("uses a credential-free source label rather than the raw git remote", () => {
