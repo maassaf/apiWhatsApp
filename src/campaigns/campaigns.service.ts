@@ -3,8 +3,11 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import {
   CampaignRecipientStatus,
   CampaignStatus,
@@ -42,6 +45,8 @@ export class CampaignsService {
     private readonly phoneNumbers: PhoneNumbersService,
     private readonly templates: TemplatesService,
     private readonly segments: SegmentsService,
+    @Optional()
+    private readonly clientWebhookFanout?: ClientWebhookFanoutService,
   ) {}
 
   async create(tenantId: string, dto: CreateCampaignDto) {
