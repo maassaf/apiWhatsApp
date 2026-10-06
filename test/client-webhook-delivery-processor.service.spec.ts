@@ -1,0 +1,276 @@
+import { jest } from "@jest/globals";
+import {
+  ClientWebhookDeliveryProcessorService,
+} from "../src/client-webhooks/client-webhook-delivery-processor.service.js";
+import {
+  ClientWebhookHttpError,
+} from "../src/client-webhooks/client-webhook-http.service.js";
+import { signClientWebhook } from "../src/client-webhooks/client-webhook-signature.util.js";
+
+describe("ClientWebhookDeliveryProcessorService", () => {
+  const queryRaw = jest.fn();
+  const endpointFindUnique = jest.fn();
+  const deliveryUpdate = jest.fn();
+  const decrypt = jest.fn();
+  const httpPost = jest.fn();
+  const configGet = jest.fn();
+
+  const prisma = {
+    $queryRaw: queryRaw,
+    clientWebhookEndpoint: { findUnique: endpointFindUnique },
+    clientWebhookDelivery: { update: deliveryUpdate },
+  };
+  const secrets = { decrypt };
+  const http = { post: httpPost };
+  const config = { get: configGet };
+
+  const service = new ClientWebhookDeliveryProcessorService(
+    prisma as never,
+    secrets as never,
+    http as never,
+    config as never,
+  );
+
+  const privateService = service as unknown as {
+    claimDeliveries(batchSize: number): Promise<unknown[]>;
+    processDelivery(delivery: typeof delivery): Promise<void>;
+    retryDelayMs(deliveryId: string, attemptCount: number): number;
+  };
+
+  const delivery = {
+    id: "11111111-1111-4111-8111-111111111111",
+    tenantId: "22222222-2222-4222-8222-222222222222",
+    endpointId: "33333333-3333-4333-8333-333333333333",
+    eventType: "message.delivered",
+    sourceEventKey: "wamid.1:DELIVERED:1700000000",
+    payload: {
+      id: "wamid.1:DELIVERED:1700000000",
+      type: "message.delivered",
+      createdAt: "2026-10-06T00:00:00.000Z",
+      data: {
+        messageId: "44444444-4444-4444-8444-444444444444",
+      },
+    },
+    attemptCount: 1,
+    nextAttemptAt: new Date("2026-10-06T00:00:00.000Z"),
+    processingLeaseUntil: new Date("2026-10-06T00:00:30.000Z"),
+    deliveredAt: null,
+    failedAt: null,
+    responseStatus: null,
+    lastError: null,
+    createdAt: new Date("2026-10-06T00:00:00.000Z"),
+    updatedAt: new Date("2026-10-06T00:00:00.000Z"),
+  };
+
+  const endpoint = {
+    id: delivery.endpointId,
+    tenantId: delivery.tenantId,
+    url: "https://hooks.example.com/whatsapp",
+    active: true,
+    secretCiphertext: "ciphertext",
+    secretIv: "iv",
+    secretTag: "tag",
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    configGet.mockReturnValue(undefined);
+    queryRaw.mockResolvedValue([]);
+    endpointFindUnique.mockResolvedValue(endpoint);
+    decrypt.mockReturnValue("signing-secret");
+    httpPost.mockResolvedValue(204);
+    deliveryUpdate.mockResolvedValue({});
+  });
+
+  it("claims pending deliveries with a lease and SKIP LOCKED semantics", async () => {
+    queryRaw.mockResolvedValue([delivery]);
+
+    await expect(privateService.claimDeliveries(25)).resolves.toEqual([
+      delivery,
+    ]);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
+    expect(sql).toContain('FROM "ClientWebhookDelivery"');
+    expect(sql).toContain('"deliveredAt" IS NULL');
+    expect(sql).toContain('"failedAt" IS NULL');
+    expect(sql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(sql).toContain('"attemptCount" = d."attemptCount" + 1');
+  });
+
+  it("refuses a lease that can expire before the HTTP timeout", async () => {
+    configGet.mockImplementation((name: string) => {
+      if (name === "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS") return "5000";
+      if (name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS") return "10000";
+      return undefined;
+    });
+
+    await expect(privateService.claimDeliveries(25)).rejects.toThrow(
+      "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS must be greater than CLIENT_WEBHOOK_HTTP_TIMEOUT_MS",
+    );
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("signs the exact JSON body and marks a 2xx response delivered", async () => {
+    await privateService.processDelivery(delivery);
+
+    expect(decrypt).toHaveBeenCalledWith({
+      secretCiphertext: "ciphertext",
+      secretIv: "iv",
+      secretTag: "tag",
+    });
+    expect(httpPost).toHaveBeenCalledTimes(1);
+
+    const [url, body, headers] = httpPost.mock.calls[0] as [
+      string,
+      string,
+      Record<string, string>,
+    ];
+
+    expect(url).toBe(endpoint.url);
+    expect(body).toBe(JSON.stringify(delivery.payload));
+    expect(headers["X-ApiWhatsApp-Webhook-Id"]).toBe(delivery.id);
+    expect(headers["X-ApiWhatsApp-Webhook-Event"]).toBe(
+      delivery.eventType,
+    );
+    expect(headers["X-ApiWhatsApp-Webhook-Signature"]).toBe(
+      signClientWebhook(
+        "signing-secret",
+        headers["X-ApiWhatsApp-Webhook-Timestamp"]!,
+        body,
+      ),
+    );
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: {
+        deliveredAt: expect.any(Date),
+        processingLeaseUntil: null,
+        responseStatus: 204,
+        lastError: null,
+      },
+    });
+  });
+
+  it("retries 429 responses with deterministic bounded backoff", async () => {
+    httpPost.mockResolvedValue(429);
+
+    await privateService.processDelivery(delivery);
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: {
+        nextAttemptAt: expect.any(Date),
+        processingLeaseUntil: null,
+        responseStatus: 429,
+        lastError: "Client webhook returned HTTP 429",
+      },
+    });
+
+    const first = privateService.retryDelayMs(delivery.id, 1);
+    const again = privateService.retryDelayMs(delivery.id, 1);
+    const second = privateService.retryDelayMs(delivery.id, 2);
+
+    expect(first).toBe(again);
+    expect(first).toBeGreaterThanOrEqual(5000);
+    expect(first).toBeLessThanOrEqual(6000);
+    expect(second).toBeGreaterThanOrEqual(10000);
+    expect(second).toBeLessThanOrEqual(11000);
+  });
+
+  it("fails terminally on non-retryable HTTP statuses", async () => {
+    httpPost.mockResolvedValue(400);
+
+    await privateService.processDelivery(delivery);
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: {
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        responseStatus: 400,
+        lastError: "Client webhook returned HTTP 400",
+      },
+    });
+  });
+
+  it("fails without network access when the endpoint is missing or inactive", async () => {
+    endpointFindUnique.mockResolvedValue(null);
+
+    await privateService.processDelivery(delivery);
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: expect.objectContaining({
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        lastError:
+          "Client webhook endpoint is missing, inactive, or tenant-mismatched",
+      }),
+    });
+  });
+
+  it("retries retryable transport failures", async () => {
+    httpPost.mockRejectedValue(
+      new ClientWebhookHttpError("temporary DNS failure", true),
+    );
+
+    await privateService.processDelivery(delivery);
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: expect.objectContaining({
+        nextAttemptAt: expect.any(Date),
+        processingLeaseUntil: null,
+        lastError: "temporary DNS failure",
+      }),
+    });
+  });
+
+  it("fails terminally on non-retryable transport failures", async () => {
+    httpPost.mockRejectedValue(
+      new ClientWebhookHttpError("blocked destination", false),
+    );
+
+    await privateService.processDelivery(delivery);
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: expect.objectContaining({
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        lastError: "blocked destination",
+      }),
+    });
+  });
+
+  it("fails terminally when the configured attempt limit is exhausted", async () => {
+    httpPost.mockResolvedValue(503);
+
+    await privateService.processDelivery({
+      ...delivery,
+      attemptCount: 8,
+    });
+
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: {
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        responseStatus: 503,
+        lastError: "Client webhook returned HTTP 503",
+      },
+    });
+  });
+});
+
+function renderSql(value: unknown): string {
+  if (!value || typeof value !== "object") {
+    return "";
+  }
+
+  const strings = (value as { strings?: readonly string[] }).strings;
+  return strings?.join(" ") ?? "";
+}
