@@ -314,6 +314,14 @@ export class ClientWebhookDeliveryProcessorService
       });
 
       if (updated.count !== 1) {
+        const current = await transaction.clientWebhookDelivery.findUnique({
+          where: { id: delivery.id },
+          select: { id: true },
+        });
+        if (!current) {
+          return false;
+        }
+
         await transaction.clientWebhookDeliveryAttempt.createMany({
           data: [{
             tenantId: delivery.tenantId,
