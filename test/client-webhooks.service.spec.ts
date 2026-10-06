@@ -188,9 +188,61 @@ describe("ClientWebhooksService", () => {
 
     expect(queryRaw).toHaveBeenCalledTimes(1);
     expect(endpointCount).toHaveBeenCalledWith({
-      where: { tenantId: principal.tenantId, active: true },
+      where: {
+        tenantId: principal.tenantId,
+        active: true,
+        id: { not: endpoint.id },
+      },
     });
     expect(endpointUpdate).not.toHaveBeenCalled();
+  });
+
+  it("does not falsely consume capacity when the same endpoint was concurrently reactivated", async () => {
+    configGet.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT"
+        ? "25"
+        : undefined,
+    );
+    endpointFindFirst.mockResolvedValue({
+      ...endpoint,
+      active: false,
+    });
+    endpointCount.mockResolvedValue(24);
+    endpointUpdate.mockResolvedValue({
+      ...endpoint,
+      active: true,
+    });
+
+    await expect(
+      service.update(
+        principal,
+        endpoint.id,
+        { active: true },
+        {},
+      ),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        id: endpoint.id,
+        active: true,
+      }),
+    );
+
+    expect(endpointCount).toHaveBeenCalledWith({
+      where: {
+        tenantId: principal.tenantId,
+        active: true,
+        id: { not: endpoint.id },
+      },
+    });
+    expect(endpointUpdate).toHaveBeenCalledWith({
+      where: { id: endpoint.id },
+      data: {
+        name: undefined,
+        url: undefined,
+        events: undefined,
+        active: true,
+      },
+    });
   });
 
   it("fails closed on an invalid endpoint-cap configuration before persistence", async () => {
