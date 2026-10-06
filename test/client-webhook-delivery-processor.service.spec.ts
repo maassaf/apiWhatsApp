@@ -565,7 +565,6 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   it("fences a stale retry result after a concurrent redrive changed the cycle", async () => {
     httpPost.mockResolvedValue(429);
     deliveryUpdateMany.mockResolvedValue({ count: 0 });
-    deliveryFindUnique.mockResolvedValue({ id: delivery.id });
 
     await privateService.processDelivery({
       ...delivery,
@@ -601,7 +600,6 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
   it("deduplicates repeated stale completion evidence by delivery cycle and attempt", async () => {
     deliveryUpdateMany.mockResolvedValue({ count: 0 });
-    deliveryFindUnique.mockResolvedValue({ id: delivery.id });
 
     await privateService.processDelivery(delivery);
     await privateService.processDelivery(delivery);
