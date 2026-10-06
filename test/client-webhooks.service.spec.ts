@@ -208,6 +208,14 @@ describe("ClientWebhooksService", () => {
       endpoint.id,
     );
 
+    const healthSql =
+      (queryRaw.mock.calls[0]?.[0] as { strings?: readonly string[] })
+        .strings?.join(" ") ?? "";
+    expect(healthSql).toContain('"ClientWebhookDeliveryAttempt"');
+    expect(healthSql).toContain(
+      "'FAILED_TERMINAL'::\"ClientWebhookDeliveryAttemptOutcome\"",
+    );
+
     expect(result).toEqual({
       endpointId: endpoint.id,
       active: true,
