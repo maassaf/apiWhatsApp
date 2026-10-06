@@ -19,13 +19,18 @@ describe("isolated VPS test scaffold", () => {
     );
   });
 
-  it("uses a dedicated migration image target before API/worker startup", () => {
+  it("uses a dedicated migration image and explicitly runs it before API/worker startup", () => {
     const compose = read("compose.yaml");
+    const deploy = read("deploy.sh");
 
     expect(compose).toContain("target: build");
     expect(compose).toContain('command: ["npm", "run", "prisma:deploy"]');
-    expect(compose).toContain("condition: service_completed_successfully");
     expect(compose).toContain("target: runtime");
+
+    const migratePosition = deploy.indexOf('"\${compose[@]}" run --rm migrate');
+    const runtimePosition = deploy.indexOf('"\${compose[@]}" up -d api worker');
+    expect(migratePosition).toBeGreaterThan(0);
+    expect(runtimePosition).toBeGreaterThan(migratePosition);
   });
 
   it("never commits runtime secret values in the template", () => {
