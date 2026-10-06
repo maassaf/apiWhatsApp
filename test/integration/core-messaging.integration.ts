@@ -403,6 +403,49 @@ describe("core messaging integration", () => {
     });
   });
 
+  it("delivers a LOCATION message through the same durable pipeline", async () => {
+    const initialMetaCalls = metaCalls.length;
+
+    const response = await request(app.getHttpServer())
+      .post("/api/v1/messages")
+      .set("X-API-Key", apiKey)
+      .set("Idempotency-Key", `integration-location-${Date.now()}`)
+      .send({
+        to: `+${PHONE}`,
+        type: "LOCATION",
+        payload: {
+          latitude: 33.8938,
+          longitude: 35.5018,
+          name: "Beirut",
+          address: "Lebanon",
+        },
+      })
+      .expect(202);
+
+    await waitForSubmitted(prisma, [response.body.messageId]);
+
+    const persisted = await prisma.message.findUniqueOrThrow({
+      where: { id: response.body.messageId },
+    });
+    expect(persisted.type).toBe(MessageType.LOCATION);
+    expect(persisted.status).toBe(MessageStatus.SUBMITTED);
+
+    expect(metaCalls).toHaveLength(initialMetaCalls + 1);
+    const call = metaCalls.at(-1)!;
+    expect(call.body).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: PHONE,
+      type: "location",
+      location: {
+        latitude: 33.8938,
+        longitude: 35.5018,
+        name: "Beirut",
+        address: "Lebanon",
+      },
+    });
+  });
+
   it("uploads bounded media through the tenant sender and Meta multipart endpoint", async () => {
     const initialMetaMediaCalls = metaMediaCalls.length;
     const jpeg = minimalJpeg();

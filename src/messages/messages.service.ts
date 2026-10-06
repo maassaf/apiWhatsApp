@@ -20,6 +20,11 @@ import {
   normalizeMediaPayload,
 } from "./media-payload.util.js";
 import { OutboundPolicyService } from "./outbound-policy.service.js";
+import {
+  isRichMessageType,
+  normalizeRichMessagePayload,
+  RichMessagePayloadError,
+} from "./rich-message-payload.util.js";
 import { deriveTrafficClass } from "./traffic-class.util.js";
 
 const OUTBOUND_REQUESTED_EVENT = "message.outbound.requested";
@@ -58,6 +63,17 @@ export class MessagesService {
         persistedPayload = normalizeMediaPayload(dto.type, dto.payload);
       } catch (error) {
         if (error instanceof MediaPayloadError) {
+          throw new BadRequestException(error.message);
+        }
+        throw error;
+      }
+    }
+
+    if (isRichMessageType(dto.type)) {
+      try {
+        persistedPayload = normalizeRichMessagePayload(dto.type, dto.payload);
+      } catch (error) {
+        if (error instanceof RichMessagePayloadError) {
           throw new BadRequestException(error.message);
         }
         throw error;
@@ -209,6 +225,12 @@ export class MessagesService {
         return MessageType.AUDIO;
       case OutboundMessageType.DOCUMENT:
         return MessageType.DOCUMENT;
+      case OutboundMessageType.LOCATION:
+        return MessageType.LOCATION;
+      case OutboundMessageType.CONTACT:
+        return MessageType.CONTACT;
+      case OutboundMessageType.INTERACTIVE:
+        return MessageType.INTERACTIVE;
     }
   }
 

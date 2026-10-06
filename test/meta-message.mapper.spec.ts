@@ -133,6 +133,151 @@ describe("mapMessageToMetaPayload", () => {
     });
   });
 
+
+  it("maps a location message", () => {
+    expect(
+      mapMessageToMetaPayload({
+        type: MessageType.LOCATION,
+        to: "+96170123456",
+        payload: {
+          latitude: 33.8938,
+          longitude: 35.5018,
+          name: "Beirut",
+          address: "Lebanon",
+        },
+      }),
+    ).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "96170123456",
+      type: "location",
+      location: {
+        latitude: 33.8938,
+        longitude: 35.5018,
+        name: "Beirut",
+        address: "Lebanon",
+      },
+    });
+  });
+
+  it("maps a provider-neutral contact card to Meta field names", () => {
+    expect(
+      mapMessageToMetaPayload({
+        type: MessageType.CONTACT,
+        to: "+96170123456",
+        payload: {
+          contacts: [
+            {
+              name: {
+                formattedName: "Jane Doe",
+                firstName: "Jane",
+                lastName: "Doe",
+              },
+              phones: [{ phone: "+15550100", waId: "15550100", type: "WORK" }],
+              addresses: [{ city: "Beirut", countryCode: "LB" }],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "96170123456",
+      type: "contacts",
+      contacts: [
+        {
+          name: {
+            formatted_name: "Jane Doe",
+            first_name: "Jane",
+            last_name: "Doe",
+          },
+          phones: [{ phone: "+15550100", wa_id: "15550100", type: "WORK" }],
+          addresses: [{ city: "Beirut", country_code: "LB" }],
+        },
+      ],
+    });
+  });
+
+  it("maps interactive reply buttons", () => {
+    expect(
+      mapMessageToMetaPayload({
+        type: MessageType.INTERACTIVE,
+        to: "+96170123456",
+        payload: {
+          kind: "BUTTON",
+          headerText: "Appointment",
+          body: "Confirm your visit?",
+          footerText: "Care team",
+          buttons: [
+            { id: "confirm", title: "Confirm" },
+            { id: "reschedule", title: "Reschedule" },
+          ],
+        },
+      }),
+    ).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "96170123456",
+      type: "interactive",
+      interactive: {
+        type: "button",
+        header: { type: "text", text: "Appointment" },
+        body: { text: "Confirm your visit?" },
+        footer: { text: "Care team" },
+        action: {
+          buttons: [
+            { type: "reply", reply: { id: "confirm", title: "Confirm" } },
+            { type: "reply", reply: { id: "reschedule", title: "Reschedule" } },
+          ],
+        },
+      },
+    });
+  });
+
+  it("maps interactive list messages", () => {
+    expect(
+      mapMessageToMetaPayload({
+        type: MessageType.INTERACTIVE,
+        to: "+96170123456",
+        payload: {
+          kind: "LIST",
+          body: "Choose a service",
+          buttonText: "Services",
+          sections: [
+            {
+              title: "Care",
+              rows: [
+                { id: "telemed", title: "Telemedicine", description: "Video visit" },
+                { id: "clinic", title: "Clinic visit" },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "96170123456",
+      type: "interactive",
+      interactive: {
+        type: "list",
+        body: { text: "Choose a service" },
+        action: {
+          button: "Services",
+          sections: [
+            {
+              title: "Care",
+              rows: [
+                { id: "telemed", title: "Telemedicine", description: "Video visit" },
+                { id: "clinic", title: "Clinic visit" },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  });
+
   it("rejects an invalid text payload before calling Meta", () => {
     expect(() =>
       mapMessageToMetaPayload({

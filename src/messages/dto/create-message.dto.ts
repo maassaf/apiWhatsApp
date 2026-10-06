@@ -8,6 +8,9 @@ export enum OutboundMessageType {
   VIDEO = "VIDEO",
   AUDIO = "AUDIO",
   DOCUMENT = "DOCUMENT",
+  LOCATION = "LOCATION",
+  CONTACT = "CONTACT",
+  INTERACTIVE = "INTERACTIVE",
 }
 
 export class CreateMessageDto {
@@ -28,7 +31,7 @@ export class CreateMessageDto {
 
   @ApiProperty({
     description:
-      "Provider-neutral message payload. Media messages require exactly one Meta media id or absolute HTTPS link.",
+      "Provider-neutral message payload. Media requires one Meta id/HTTPS link; LOCATION, CONTACT and INTERACTIVE use validated structured payloads.",
   })
   @IsObject()
   payload!: Record<string, unknown>;
