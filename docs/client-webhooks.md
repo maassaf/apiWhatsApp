@@ -78,4 +78,22 @@ Delivery policy:
 - the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
 - exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
 
-Operator inspection/redrive remains a separate slice under issue #106.
+## Delivery operations
+
+Tenant operators can inspect delivery metadata without exposing signing secrets or raw webhook payloads:
+
+```text
+GET /api/v1/client-webhook-deliveries
+Required scope: client_webhooks:read
+```
+
+Supported filters are bounded to delivery state, endpoint, event type, cursor and page size. States are `PENDING`, `PROCESSING`, `DELIVERED`, and `FAILED`.
+
+Terminal failures can be explicitly redriven:
+
+```text
+POST /api/v1/client-webhook-deliveries/{deliveryId}/redrive
+Required scope: client_webhooks:write
+```
+
+Redrive is accepted only for a tenant-owned terminally failed row. It atomically clears terminal/retry state, resets the attempt count, and makes the row immediately claimable again. Concurrent or stale redrive attempts fail with a conflict rather than silently widening state. The mutation is audited with endpoint/event/previous-attempt metadata only; raw payload and signing material are never copied into audit rows.
