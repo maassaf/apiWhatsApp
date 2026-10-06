@@ -417,6 +417,7 @@ describe("client webhook end-to-end certification", () => {
     );
 
     const envelope = JSON.parse(call.rawBody) as {
+      version: number;
       id: string;
       type: string;
       createdAt: string;
@@ -424,6 +425,7 @@ describe("client webhook end-to-end certification", () => {
     };
     expect(envelope).toEqual(
       expect.objectContaining({
+        version: 1,
         id: persisted.providerMessageId,
         type: ClientWebhookEventType.MESSAGE_SUBMITTED,
         data: expect.objectContaining({
