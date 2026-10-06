@@ -126,6 +126,7 @@ model ApiKey {
   prefix            String
   keyHash           String             @unique
   scopes            String[]
+  allowedCidrs      String[]           @default([])
   active            Boolean            @default(true)
   lastUsedAt        DateTime?
   createdAt         DateTime           @default(now())
