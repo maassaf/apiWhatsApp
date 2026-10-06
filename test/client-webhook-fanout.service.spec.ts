@@ -71,6 +71,7 @@ describe("ClientWebhookFanoutService", () => {
           sourceEventKey: "wamid.1:DELIVERED:1760000000",
           signingSecretVersion: 2,
           payload: {
+            version: 1,
             id: "wamid.1:DELIVERED:1760000000",
             type: ClientWebhookEventType.MESSAGE_DELIVERED,
             createdAt: occurredAt.toISOString(),
@@ -87,6 +88,7 @@ describe("ClientWebhookFanoutService", () => {
           sourceEventKey: "wamid.1:DELIVERED:1760000000",
           signingSecretVersion: 7,
           payload: {
+            version: 1,
             id: "wamid.1:DELIVERED:1760000000",
             type: ClientWebhookEventType.MESSAGE_DELIVERED,
             createdAt: occurredAt.toISOString(),
