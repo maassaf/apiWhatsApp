@@ -684,6 +684,47 @@ describe("client webhook end-to-end certification", () => {
         .expect(200);
       expect(attempts.body.items).toEqual([]);
 
+      await request(app.getHttpServer())
+        .post(`/api/v1/client-webhook-deliveries/${legacyDelivery.id}/redrive`)
+        .set("X-API-Key", apiKey)
+        .expect(201);
+
+      const backfilledFailure = await waitUntil(
+        async () =>
+          prisma.clientWebhookDeliveryAttempt.findFirst({
+            where: {
+              deliveryId: legacyDelivery.id,
+              redriveSequence: 0,
+              attemptNumber: 1,
+              outcome: "FAILED_TERMINAL",
+            },
+          }).then((row) => row ?? undefined),
+        "legacy terminal failure backfill before redrive reset",
+      );
+      expect(backfilledFailure).toEqual(
+        expect.objectContaining({
+          deliveryId: legacyDelivery.id,
+          redriveSequence: 0,
+          attemptNumber: 1,
+          outcome: "FAILED_TERMINAL",
+          durationMs: 0,
+          responseStatus: 400,
+          errorSummary: "Legacy terminal failure",
+        }),
+      );
+      expect(backfilledFailure.completedAt.getTime()).toBe(
+        backfilledFailure.startedAt.getTime(),
+      );
+
+      const healthAfterRedrive = await request(app.getHttpServer())
+        .get(`/api/v1/client-webhooks/${legacyEndpointId}/health`)
+        .set("X-API-Key", apiKey)
+        .expect(200);
+      expect(healthAfterRedrive.body.status).toBe("DEGRADED");
+      expect(healthAfterRedrive.body.lastFailedAt).toEqual(
+        expect.any(String),
+      );
+
       const operations = await request(app.getHttpServer())
         .get("/api/v1/operations/snapshot")
         .set("X-API-Key", apiKey)
