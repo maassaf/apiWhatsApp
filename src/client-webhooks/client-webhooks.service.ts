@@ -78,11 +78,11 @@ export class ClientWebhooksService {
         `);
 
         const endpointCount = await transaction.clientWebhookEndpoint.count({
-          where: { tenantId: actor.tenantId },
+          where: { tenantId: actor.tenantId, active: true },
         });
         if (endpointCount >= maxEndpoints) {
           throw new ConflictException(
-            `Client webhook endpoint limit reached (${maxEndpoints})`,
+            `Client webhook active endpoint limit reached (${maxEndpoints})`,
           );
         }
 
@@ -270,6 +270,25 @@ export class ClientWebhooksService {
         });
         if (!existing) {
           throw new NotFoundException("Client webhook endpoint not found");
+        }
+
+        if (dto.active === true && !existing.active) {
+          const maxEndpoints = this.maxEndpoints();
+          await transaction.$queryRaw<Array<{ locked: number }>>(Prisma.sql`
+            SELECT 1::integer AS "locked"
+            FROM pg_advisory_xact_lock(
+              hashtextextended(${`client-webhook-endpoints:${actor.tenantId}`}, 0)
+            )
+          `);
+          const activeEndpointCount =
+            await transaction.clientWebhookEndpoint.count({
+              where: { tenantId: actor.tenantId, active: true },
+            });
+          if (activeEndpointCount >= maxEndpoints) {
+            throw new ConflictException(
+              `Client webhook active endpoint limit reached (${maxEndpoints})`,
+            );
+          }
         }
 
         const updated = await transaction.clientWebhookEndpoint.update({
