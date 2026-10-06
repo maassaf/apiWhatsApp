@@ -23,9 +23,15 @@ cp runtime.env.example runtime.env
 chmod 600 runtime.env
 ```
 
-Fill every blank secret. Use URL-safe random values for PostgreSQL/RabbitMQ passwords because they are interpolated into internal connection URLs.
+For the default isolated smoke-test configuration, generate fresh internal secrets automatically:
 
-For an isolated first test, the Meta credentials only need to satisfy production bootstrap validation if no real Meta traffic will be sent. Do not mistake placeholder credentials for a provider-integration certification.
+```bash
+./ops/test-vps/init-runtime-env.sh
+```
+
+Use `--force` only when you intentionally want to replace an existing test secret file. PostgreSQL/RabbitMQ passwords are generated URL-safe because they are interpolated into internal connection URLs.
+
+The generated Meta app secret and verify token are synthetic bootstrap values. They make production configuration fail-closed checks meaningful, but **do not certify real Meta/WhatsApp traffic**. Replace provider credentials later when a real provider integration test is explicitly required.
 
 ## Deploy or update the exact checked-out revision
 
