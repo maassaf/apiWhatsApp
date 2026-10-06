@@ -39,7 +39,7 @@ available_memory_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo
 mkdir -p "$STATE_DIR"
 rm -f "$STATE_DIR/verified-revision" "$STATE_DIR/verified-version"
 
-VERIFY_PROJECT="${APIWHATSAPP_VERIFY_PROJECT:-apiwhatsapp-test-verify}"
+VERIFY_PROJECT="${APIWHATSAPP_VERIFY_PROJECT:-apiwhatsapp-test-verify-${APP_REVISION:0:12}}"
 VERIFY_BUILD_IMAGE="apiwhatsapp-verify-build:${APP_REVISION}"
 VERIFY_RUNTIME_AUDIT_IMAGE="apiwhatsapp-verify-runtime-audit:${APP_REVISION}"
 VERIFY_FULL_AUDIT_IMAGE="apiwhatsapp-verify-full-audit:${APP_REVISION}"
