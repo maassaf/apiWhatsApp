@@ -5,9 +5,14 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -38,6 +43,7 @@ jobs:
 
   runtime-security:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -58,6 +64,7 @@ jobs:
   integration:
     runs-on: ubuntu-latest
     needs: [build]
+    timeout-minutes: 35
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/api_whatsapp_integration?schema=public
@@ -134,10 +141,11 @@ jobs:
         run: npm run prisma:deploy
 
       - name: Run real integration and load smoke tests
-        run: npm run test:integration
+        run: npm run test:integration:ci
 
   docker-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [build, runtime-security, dependency-security, integration]
 
     steps:
