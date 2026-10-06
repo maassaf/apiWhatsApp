@@ -191,6 +191,30 @@ async function main() {
     0,
     86_400,
   );
+  const maxClientWebhookPending = readInteger(
+    "CERTIFICATION_MAX_CLIENT_WEBHOOK_PENDING",
+    0,
+    0,
+    1_000_000_000,
+  );
+  const maxClientWebhookDue = readInteger(
+    "CERTIFICATION_MAX_CLIENT_WEBHOOK_DUE",
+    0,
+    0,
+    1_000_000_000,
+  );
+  const maxClientWebhookFailed = readInteger(
+    "CERTIFICATION_MAX_CLIENT_WEBHOOK_FAILED",
+    0,
+    0,
+    1_000_000_000,
+  );
+  const maxClientWebhookOldestAgeSeconds = readInteger(
+    "CERTIFICATION_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS",
+    60,
+    0,
+    86_400,
+  );
   const maxInboxOverdueUnescalated = readOptionalInteger(
     "CERTIFICATION_MAX_INBOX_OVERDUE_UNESCALATED",
     0,
@@ -233,6 +257,10 @@ async function main() {
     operations.inboxResponseSla && typeof operations.inboxResponseSla === "object"
       ? operations.inboxResponseSla
       : {};
+  const clientWebhooks =
+    operations.clientWebhooks && typeof operations.clientWebhooks === "object"
+      ? operations.clientWebhooks
+      : {};
 
   const gates = {
     liveHttp: liveResponse.status === 200,
@@ -249,6 +277,15 @@ async function main() {
     outboxWithErrors: nonNegative(outbox.withErrors) <= maxOutboxWithErrors,
     outboxOldestAge:
       nonNegative(outbox.oldestPendingAgeSeconds) <= maxOutboxOldestAgeSeconds,
+    clientWebhookPending:
+      nonNegative(clientWebhooks.pending) <= maxClientWebhookPending,
+    clientWebhookDue:
+      nonNegative(clientWebhooks.due) <= maxClientWebhookDue,
+    clientWebhookFailed:
+      nonNegative(clientWebhooks.failed) <= maxClientWebhookFailed,
+    clientWebhookOldestAge:
+      nonNegative(clientWebhooks.oldestPendingAgeSeconds)
+        <= maxClientWebhookOldestAgeSeconds,
     ...(maxInboxOverdueUnescalated !== null
       ? {
           inboxOverdueUnescalated:
@@ -291,6 +328,20 @@ async function main() {
         withErrors: nonNegative(outbox.withErrors),
         oldestPendingAgeSeconds: nonNegative(outbox.oldestPendingAgeSeconds),
       },
+      clientWebhooks: {
+        endpointsTotal: nonNegative(clientWebhooks.endpointsTotal),
+        activeEndpoints: nonNegative(clientWebhooks.activeEndpoints),
+        pending: nonNegative(clientWebhooks.pending),
+        due: nonNegative(clientWebhooks.due),
+        leased: nonNegative(clientWebhooks.leased),
+        delivered: nonNegative(clientWebhooks.delivered),
+        failed: nonNegative(clientWebhooks.failed),
+        withErrors: nonNegative(clientWebhooks.withErrors),
+        oldestPendingAgeSeconds:
+          nonNegative(clientWebhooks.oldestPendingAgeSeconds),
+        endpointsWithFailures24h:
+          nonNegative(clientWebhooks.endpointsWithFailures24h),
+      },
       inboxResponseSla: {
         waitingForResponse: nonNegative(inbox.waitingForResponse),
         overdueUnescalated: nonNegative(inbox.overdueUnescalated),
@@ -303,6 +354,10 @@ async function main() {
       maxOutboxDue,
       maxOutboxWithErrors,
       maxOutboxOldestAgeSeconds,
+      maxClientWebhookPending,
+      maxClientWebhookDue,
+      maxClientWebhookFailed,
+      maxClientWebhookOldestAgeSeconds,
       maxInboxOverdueUnescalated,
       maxInboxEscalatedUnresolved,
     },
