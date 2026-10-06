@@ -10,6 +10,8 @@ This directory prepares a production-like **test copy** of apiWhatsApp without e
 - PostgreSQL, Redis and RabbitMQ AMQP have **no host port exposure**.
 - PostgreSQL, Redis and RabbitMQ use dedicated named volumes under the Compose project.
 - API and worker use the normal slim production runtime image.
+- Each service has configurable CPU/RAM ceilings; defaults are limits, not reservations.
+- A read-only preflight requires sufficient free disk/memory and rejects initial host-port collisions before any image build.
 - Prisma migrations run separately from the Dockerfile `build` target, which contains the Prisma CLI and migration files.
 - `down.sh` preserves persistent data unless `--destroy-data` is explicitly supplied.
 
@@ -44,15 +46,16 @@ The repository must be clean. The script records and verifies the exact 40-chara
 Sequence:
 
 1. validate local prerequisites and secret file;
-2. derive immutable source revision and package version;
-3. validate Compose rendering;
-4. build the migration image and production runtime image;
-5. start PostgreSQL, Redis and RabbitMQ;
-6. apply `prisma migrate deploy`;
-7. start API and worker;
-8. require liveness with the exact revision;
-9. require dependency readiness;
-10. record deployed revision/version under ignored `ops/test-vps/state/`.
+2. run the host preflight (disk, available memory, Docker status and initial port collisions);
+3. derive immutable source revision and package version;
+4. validate Compose rendering;
+5. build the migration image and production runtime image;
+6. start PostgreSQL, Redis and RabbitMQ;
+7. apply `prisma migrate deploy`;
+8. start API and worker;
+9. require liveness with the exact revision;
+10. require dependency readiness;
+11. record deployed revision/version under ignored `ops/test-vps/state/`.
 
 The API remains loopback-only by default. Put TLS/reverse proxy in front of it later rather than exposing port 3000 or the database directly.
 
