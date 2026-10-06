@@ -15,8 +15,8 @@ describe("ClientWebhooksService", () => {
   const endpointFindFirst = jest.fn();
   const endpointUpdate = jest.fn();
   const retiredSecretCreate = jest.fn();
-  const queryRaw = jest.fn();
   const auditCreate = jest.fn();
+  const queryRaw = jest.fn();
   const transaction = jest.fn();
 
   const transactionClient = {
@@ -37,6 +37,7 @@ describe("ClientWebhooksService", () => {
       findMany: endpointFindMany,
       findFirst: endpointFindFirst,
     },
+    $queryRaw: queryRaw,
     $transaction: transaction,
   };
 
@@ -77,7 +78,7 @@ describe("ClientWebhooksService", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    queryRaw.mockResolvedValue([{ locked: 1 }]);
+    queryRaw.mockResolvedValue([]);
     retiredSecretCreate.mockResolvedValue({});
     transaction.mockImplementation(
       async (callback: (client: typeof transactionClient) => Promise<unknown>) =>
@@ -185,7 +186,127 @@ describe("ClientWebhooksService", () => {
     });
   });
 
-  it("rotates the signing secret without placing it in the audit row", async () => {
+  it("derives healthy endpoint evidence when the latest recent outcome is successful", async () => {
+    queryRaw.mockResolvedValue([
+      {
+        id: endpoint.id,
+        active: true,
+        deliveriesTotal: 12,
+        pending: 2,
+        due: 1,
+        leased: 1,
+        delivered: 8,
+        failed: 2,
+        failed24h: 1,
+        lastDeliveredAt: new Date("2026-10-06T01:10:00.000Z"),
+        lastFailedAt: new Date("2026-10-06T01:00:00.000Z"),
+      },
+    ]);
+
+    const result = await service.healthEvidence(
+      principal.tenantId,
+      endpoint.id,
+    );
+
+    expect(result).toEqual({
+      endpointId: endpoint.id,
+      active: true,
+      status: "HEALTHY",
+      deliveriesTotal: 12,
+      pending: 2,
+      due: 1,
+      leased: 1,
+      delivered: 8,
+      failed: 2,
+      failed24h: 1,
+      lastDeliveredAt: "2026-10-06T01:10:00.000Z",
+      lastFailedAt: "2026-10-06T01:00:00.000Z",
+      generatedAt: expect.any(String),
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(endpoint.url);
+    expect(serialized).not.toContain("payload");
+    expect(serialized).not.toContain("secret");
+  });
+
+  it("derives degraded endpoint evidence when a recent terminal failure is latest", async () => {
+    queryRaw.mockResolvedValue([
+      {
+        id: endpoint.id,
+        active: true,
+        deliveriesTotal: 4,
+        pending: 0,
+        due: 0,
+        leased: 0,
+        delivered: 3,
+        failed: 1,
+        failed24h: 1,
+        lastDeliveredAt: new Date("2026-10-06T00:50:00.000Z"),
+        lastFailedAt: new Date("2026-10-06T01:05:00.000Z"),
+      },
+    ]);
+
+    await expect(
+      service.healthEvidence(principal.tenantId, endpoint.id),
+    ).resolves.toEqual(
+      expect.objectContaining({ status: "DEGRADED", failed24h: 1 }),
+    );
+  });
+
+  it("distinguishes inactive endpoints and active endpoints with no delivery evidence", async () => {
+    queryRaw.mockResolvedValueOnce([
+      {
+        id: endpoint.id,
+        active: false,
+        deliveriesTotal: 0,
+        pending: 0,
+        due: 0,
+        leased: 0,
+        delivered: 0,
+        failed: 0,
+        failed24h: 0,
+        lastDeliveredAt: null,
+        lastFailedAt: null,
+      },
+    ]);
+
+    await expect(
+      service.healthEvidence(principal.tenantId, endpoint.id),
+    ).resolves.toEqual(expect.objectContaining({ status: "INACTIVE" }));
+
+    queryRaw.mockResolvedValueOnce([
+      {
+        id: endpoint.id,
+        active: true,
+        deliveriesTotal: 0,
+        pending: 0,
+        due: 0,
+        leased: 0,
+        delivered: 0,
+        failed: 0,
+        failed24h: 0,
+        lastDeliveredAt: null,
+        lastFailedAt: null,
+      },
+    ]);
+
+    await expect(
+      service.healthEvidence(principal.tenantId, endpoint.id),
+    ).resolves.toEqual(expect.objectContaining({ status: "NO_EVIDENCE" }));
+  });
+
+  it("does not reveal health evidence for another tenant endpoint", async () => {
+    queryRaw.mockResolvedValue([]);
+
+    await expect(
+      service.healthEvidence(
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        endpoint.id,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it("rotates the signing secret by archiving the encrypted prior generation without audit leakage", async () => {
     endpointFindFirst.mockResolvedValue(endpoint);
     endpointUpdate.mockResolvedValue({
       ...endpoint,
