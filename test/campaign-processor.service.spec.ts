@@ -84,6 +84,7 @@ describe("CampaignProcessorService", () => {
   const messageCreate = jest.fn();
   const failCampaign = jest.fn();
   const refreshStats = jest.fn();
+  const promoteScheduledCampaigns = jest.fn();
 
   const service = new CampaignProcessorService(
     {
@@ -101,7 +102,7 @@ describe("CampaignProcessorService", () => {
       },
     } as never,
     { create: messageCreate } as never,
-    { failCampaign, refreshStats } as never,
+    { failCampaign, refreshStats, promoteScheduledCampaigns } as never,
   );
 
   beforeEach(() => {
@@ -112,6 +113,18 @@ describe("CampaignProcessorService", () => {
     existingMessageFindFirst.mockResolvedValue(null);
     failCampaign.mockResolvedValue(true);
     refreshStats.mockResolvedValue(undefined);
+    promoteScheduledCampaigns.mockResolvedValue(0);
+  });
+
+  it("delegates scheduled campaign promotion to the transactional lifecycle service", async () => {
+    const internal = service as unknown as {
+      promoteScheduledCampaigns(): Promise<void>;
+    };
+
+    await internal.promoteScheduledCampaigns();
+
+    expect(promoteScheduledCampaigns).toHaveBeenCalledWith(expect.any(Date));
+    expect(campaignUpdateMany).not.toHaveBeenCalled();
   });
 
   it("reclaims expired PROCESSING recipients even after the campaign left RUNNING", async () => {

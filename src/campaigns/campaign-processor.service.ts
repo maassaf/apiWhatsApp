@@ -86,17 +86,7 @@ export class CampaignProcessorService implements OnApplicationBootstrap, OnModul
   }
 
   private async promoteScheduledCampaigns(): Promise<void> {
-    const now = new Date();
-    await this.prisma.campaign.updateMany({
-      where: {
-        status: CampaignStatus.SCHEDULED,
-        scheduledAt: { lte: now },
-      },
-      data: {
-        status: CampaignStatus.RUNNING,
-        startedAt: now,
-      },
-    });
+    await this.campaigns.promoteScheduledCampaigns(new Date());
   }
 
   private async claimRecipients(batchSize: number): Promise<CampaignRecipient[]> {
