@@ -75,7 +75,7 @@ Delivery policy:
 - DNS/network failures marked retryable by the pinned HTTP transport are retried;
 - redirects, other 4xx responses, blocked/private destinations and inactive/missing endpoints fail terminally;
 - retries use bounded exponential backoff with deterministic jitter;
-- the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
+- `CLIENT_WEBHOOK_HTTP_TIMEOUT_MS` is the total DNS + pinned connection/request budget; the configured processing lease must be longer than that total budget so a second replica cannot reclaim a still-active attempt;
 - exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
 
 ## Delivery operations
