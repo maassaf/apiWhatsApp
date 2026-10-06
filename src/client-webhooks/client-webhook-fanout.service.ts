@@ -33,6 +33,7 @@ export class ClientWebhookFanoutService {
     }
 
     const envelope: ClientWebhookEnvelope = {
+      version: 1,
       id: input.sourceEventKey,
       type: input.eventType,
       createdAt: (input.occurredAt ?? new Date()).toISOString(),
