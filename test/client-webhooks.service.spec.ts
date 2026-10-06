@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -14,15 +15,19 @@ describe("ClientWebhooksService", () => {
   const endpointFindMany = jest.fn();
   const endpointFindFirst = jest.fn();
   const endpointUpdate = jest.fn();
+  const endpointCount = jest.fn();
+  const queryRaw = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn();
 
   const transactionClient = {
     clientWebhookEndpoint: {
       create: endpointCreate,
+      count: endpointCount,
       findFirst: endpointFindFirst,
       update: endpointUpdate,
     },
+    $queryRaw: queryRaw,
     auditLog: { create: auditCreate },
   };
 
@@ -41,7 +46,12 @@ describe("ClientWebhooksService", () => {
     encrypt,
   };
 
-  const service = new ClientWebhooksService(prisma as never, secrets as never);
+  const configGet = jest.fn();
+  const service = new ClientWebhooksService(
+    prisma as never,
+    secrets as never,
+    { get: configGet } as never,
+  );
   const principal = {
     tenantId: "123e4567-e89b-12d3-a456-426614174000",
     apiKeyId: "1dd2cc1d-c7c8-4822-ab16-29700ee9d3d4",
@@ -74,6 +84,9 @@ describe("ClientWebhooksService", () => {
       async (callback: (client: typeof transactionClient) => Promise<unknown>) =>
         callback(transactionClient),
     );
+    endpointCount.mockResolvedValue(0);
+    queryRaw.mockResolvedValue([{ locked: 1 }]);
+    configGet.mockReturnValue(undefined);
     generateSigningSecret.mockReturnValue("one-time-signing-secret");
     encrypt.mockReturnValue({
       secretCiphertext: "ciphertext",
@@ -126,6 +139,47 @@ describe("ClientWebhooksService", () => {
     expect(auditPayload).toContain("client_webhook.created");
     expect(auditPayload).not.toContain("one-time-signing-secret");
     expect(auditPayload).not.toContain("ciphertext");
+  });
+
+  it("serializes endpoint creation and rejects the tenant at the configured cap", async () => {
+    configGet.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT" ? "25" : undefined,
+    );
+    endpointCount.mockResolvedValue(25);
+
+    await expect(
+      service.create(principal, {
+        name: "Overflow",
+        url: "https://overflow.example.com/webhook",
+        events: [ClientWebhookEventType.MESSAGE_RECEIVED],
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(endpointCount).toHaveBeenCalledWith({
+      where: { tenantId: principal.tenantId },
+    });
+    expect(
+      queryRaw.mock.invocationCallOrder[0],
+    ).toBeLessThan(endpointCount.mock.invocationCallOrder[0]!);
+    expect(endpointCreate).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on an invalid endpoint-cap configuration before persistence", async () => {
+    configGet.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT" ? "101" : undefined,
+    );
+
+    await expect(
+      service.create(principal, {
+        name: "Invalid cap",
+        url: "https://hooks.example.com/invalid-cap",
+        events: [ClientWebhookEventType.MESSAGE_RECEIVED],
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(endpointCreate).not.toHaveBeenCalled();
   });
 
   it("lists only the requested tenant with a secret-free projection", async () => {
