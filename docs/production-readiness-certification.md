@@ -19,6 +19,7 @@ A certification run checks the deployed API in this order:
 3. `GET /api/v1/operations/snapshot`
    - authenticated with a tenant API key carrying `operations:read`;
    - outbox pending, due, error-bearing rows, and oldest-pending age stay within configured ceilings;
+   - client-webhook pending, due, terminal failures, and oldest-pending age stay within configured ceilings;
    - optional inbox response-SLA backlog gates are satisfied.
 
 The runner emits one bounded JSON report prefixed with `[production-certification]`. Target URLs and API keys are intentionally excluded.
@@ -81,6 +82,17 @@ CERTIFICATION_MAX_OUTBOX_WITH_ERRORS=0
 CERTIFICATION_MAX_OUTBOX_OLDEST_AGE_SECONDS=60
 ```
 
+Client-webhook delivery gates:
+
+```text
+CERTIFICATION_MAX_CLIENT_WEBHOOK_PENDING=0
+CERTIFICATION_MAX_CLIENT_WEBHOOK_DUE=0
+CERTIFICATION_MAX_CLIENT_WEBHOOK_FAILED=0
+CERTIFICATION_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS=60
+```
+
+These thresholds use the authenticated tenant operations snapshot. A release-freeze certification should normally keep pending/due/failed at zero. The oldest-age gate still helps when a controlled environment allows a small in-flight backlog.
+
 Optional inbox response-SLA gates:
 
 ```text
@@ -136,7 +148,7 @@ Use certification after the candidate image has been deployed to an isolated sta
 7. Preserve certification and soak artifacts with the release record.
 8. Promote only when release-owner operational checks and rollback readiness are also approved.
 
-A green certification run proves the deployed build identity, dependency readiness, and configured tenant backlog gates at the time of the check. It is not a substitute for infrastructure sizing, cost validation, Meta account/throughput verification, backup/restore testing, alert routing, or rollback drills.
+A green certification run proves the deployed build identity, dependency readiness, and configured tenant backlog gates—including outbound client-webhook delivery health—at the time of the check. It is not a substitute for infrastructure sizing, cost validation, Meta account/throughput verification, backup/restore testing, alert routing, or rollback drills.
 
 ## Security properties
 
