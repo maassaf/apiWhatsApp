@@ -142,6 +142,16 @@ describe("production configuration validator", () => {
     expect(message).toContain("CLIENT_WEBHOOK_MAX_ATTEMPTS");
   });
 
+  it("rejects a delivery lease that can expire before the HTTP timeout", () => {
+    const config = sharedProductionConfig();
+    config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "30000";
+    config.CLIENT_WEBHOOK_PROCESSOR_LEASE_MS = "30000";
+
+    expect(errorMessage(() => validateWorkerProductionConfig(config))).toContain(
+      "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS: must be greater than CLIENT_WEBHOOK_HTTP_TIMEOUT_MS",
+    );
+  });
+
   it("accepts valid custom client webhook worker controls", () => {
     const config = sharedProductionConfig();
     config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "5000";
