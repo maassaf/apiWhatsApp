@@ -125,14 +125,51 @@ export class ClientWebhookDeliveriesService {
       throw new NotFoundException("Client webhook delivery not found");
     }
 
-    const items = await this.prisma.clientWebhookDeliveryAttempt.findMany({
-      where: { tenantId, deliveryId },
+    let position: Prisma.ClientWebhookDeliveryAttemptWhereInput = {};
+    if (query.cursor) {
+      const anchor =
+        await this.prisma.clientWebhookDeliveryAttempt.findFirst({
+          where: {
+            id: query.cursor,
+            tenantId,
+            deliveryId,
+          },
+          select: {
+            id: true,
+            redriveSequence: true,
+            attemptNumber: true,
+          },
+        });
+      if (!anchor) {
+        throw new BadRequestException(
+          "Client webhook attempt cursor is invalid for this delivery",
+        );
+      }
+
+      position = {
+        OR: [
+          { redriveSequence: { lt: anchor.redriveSequence } },
+          {
+            redriveSequence: anchor.redriveSequence,
+            attemptNumber: { lt: anchor.attemptNumber },
+          },
+        ],
+      };
+    }
+
+    const rows = await this.prisma.clientWebhookDeliveryAttempt.findMany({
+      where: {
+        tenantId,
+        deliveryId,
+        AND: [position],
+      },
       orderBy: [
         { redriveSequence: "desc" },
         { attemptNumber: "desc" },
         { createdAt: "desc" },
+        { id: "desc" },
       ],
-      take: query.limit,
+      take: query.limit + 1,
       select: {
         id: true,
         redriveSequence: true,
@@ -147,7 +184,12 @@ export class ClientWebhookDeliveriesService {
       },
     });
 
-    return { items };
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    return {
+      items,
+      nextCursor: hasMore ? items.at(-1)?.id ?? null : null,
+    };
   }
 
   async redrive(
