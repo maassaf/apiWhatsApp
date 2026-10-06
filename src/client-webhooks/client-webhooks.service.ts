@@ -318,7 +318,7 @@ export class ClientWebhooksService {
       return "NO_EVIDENCE";
     }
 
-    if (row.failed24h > 0 && lastFailure >= lastSuccess) {
+    if (lastFailure >= lastSuccess) {
       return "DEGRADED";
     }
     return "HEALTHY";
