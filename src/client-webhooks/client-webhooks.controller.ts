@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -53,6 +54,7 @@ export class ClientWebhooksController {
   }
 
   @Get(":id/health")
+  @Header("Cache-Control", "private, no-store")
   @RequireScopes(ApiScope.CLIENT_WEBHOOKS_READ)
   @ApiOperation({
     summary: "Get delivery-derived health evidence for one tenant webhook endpoint",
