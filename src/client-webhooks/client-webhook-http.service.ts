@@ -128,7 +128,6 @@ export class ClientWebhookHttpService {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      let absoluteTimer: NodeJS.Timeout | undefined;
       const finish = (callback: () => void) => {
         if (settled) {
           return;
