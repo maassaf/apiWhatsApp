@@ -18,6 +18,7 @@ describe("ClientWebhookDeliveriesService", () => {
   const deliveryUpdateMany = jest.fn();
   const deliveryFindFirstOrThrow = jest.fn();
   const attemptFindMany = jest.fn();
+  const attemptCreateMany = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn();
 
@@ -26,6 +27,9 @@ describe("ClientWebhookDeliveriesService", () => {
       findFirst: deliveryFindFirst,
       updateMany: deliveryUpdateMany,
       findFirstOrThrow: deliveryFindFirstOrThrow,
+    },
+    clientWebhookDeliveryAttempt: {
+      createMany: attemptCreateMany,
     },
     auditLog: { create: auditCreate },
   };
@@ -76,6 +80,7 @@ describe("ClientWebhookDeliveriesService", () => {
     );
     deliveryFindMany.mockResolvedValue([]);
     attemptFindMany.mockResolvedValue([]);
+    attemptCreateMany.mockResolvedValue({ count: 1 });
     deliveryUpdateMany.mockResolvedValue({ count: 1 });
     deliveryFindFirstOrThrow.mockResolvedValue({
       ...baseRow,
@@ -267,6 +272,7 @@ describe("ClientWebhookDeliveriesService", () => {
       attemptCount: baseRow.attemptCount,
       redriveCount: baseRow.redriveCount,
       failedAt: baseRow.failedAt,
+      lastError: baseRow.lastError,
       responseStatus: baseRow.responseStatus,
     });
 
@@ -275,6 +281,23 @@ describe("ClientWebhookDeliveriesService", () => {
       baseRow.id,
       { ipAddress: "203.0.113.10", userAgent: "test-agent" },
     );
+
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [{
+        tenantId: principal.tenantId,
+        endpointId: baseRow.endpointId,
+        deliveryId: baseRow.id,
+        redriveSequence: baseRow.redriveCount,
+        attemptNumber: baseRow.attemptCount,
+        outcome: "FAILED_TERMINAL",
+        startedAt: baseRow.failedAt,
+        completedAt: baseRow.failedAt,
+        durationMs: 0,
+        responseStatus: baseRow.responseStatus,
+        errorSummary: baseRow.lastError,
+      }],
+      skipDuplicates: true,
+    });
 
     expect(deliveryUpdateMany).toHaveBeenCalledWith({
       where: {
@@ -311,6 +334,57 @@ describe("ClientWebhookDeliveriesService", () => {
     expect(auditPayload).not.toContain("ciphertext");
   });
 
+  it("uses the exact cycle key so a modern terminal attempt is not duplicated on redrive", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: baseRow.id,
+      endpointId: baseRow.endpointId,
+      eventType: baseRow.eventType,
+      attemptCount: baseRow.attemptCount,
+      redriveCount: baseRow.redriveCount,
+      failedAt: baseRow.failedAt,
+      responseStatus: baseRow.responseStatus,
+      lastError: baseRow.lastError,
+    });
+    attemptCreateMany.mockResolvedValue({ count: 0 });
+
+    await service.redrive(principal, baseRow.id);
+
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          deliveryId: baseRow.id,
+          redriveSequence: baseRow.redriveCount,
+          attemptNumber: baseRow.attemptCount,
+          outcome: "FAILED_TERMINAL",
+        }),
+      ],
+      skipDuplicates: true,
+    });
+    expect(deliveryUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls back synthetic legacy evidence when the redrive CAS loses the race", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: baseRow.id,
+      endpointId: baseRow.endpointId,
+      eventType: baseRow.eventType,
+      attemptCount: baseRow.attemptCount,
+      redriveCount: baseRow.redriveCount,
+      failedAt: baseRow.failedAt,
+      responseStatus: baseRow.responseStatus,
+      lastError: baseRow.lastError,
+    });
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.redrive(principal, baseRow.id),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(attemptCreateMany).toHaveBeenCalledTimes(1);
+    expect(deliveryFindFirstOrThrow).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
   it("does not reveal whether another tenant owns a delivery", async () => {
     deliveryFindFirst.mockResolvedValue(null);
 
@@ -329,6 +403,7 @@ describe("ClientWebhookDeliveriesService", () => {
       attemptCount: 1,
       redriveCount: 0,
       failedAt: null,
+      lastError: null,
       responseStatus: null,
     });
 
