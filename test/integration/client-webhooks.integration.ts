@@ -732,23 +732,30 @@ describe("client webhook end-to-end certification", () => {
     );
     expect(persistedPre.signingSecretVersion).toBe(1);
 
-    const postRotationKey = `rotation-post-${Date.now()}`;
     const postCallStart = webhookCalls.length;
-    const postRotationDelivery = await prisma.clientWebhookDelivery.create({
-      data: {
-        tenantId,
-        endpointId,
-        eventType: ClientWebhookEventType.MESSAGE_SUBMITTED,
-        sourceEventKey: postRotationKey,
-        signingSecretVersion: afterRotation.secretVersion,
-        payload: {
-          id: postRotationKey,
-          type: ClientWebhookEventType.MESSAGE_SUBMITTED,
-          createdAt: new Date().toISOString(),
-          data: { certification: "post-rotation" },
-        },
+    const postAccepted = await request(app.getHttpServer())
+      .post("/api/v1/messages")
+      .set("X-API-Key", apiKey)
+      .set("Idempotency-Key", `rotation-post-${Date.now()}`)
+      .send({
+        to: `+${PHONE}`,
+        type: "TEXT",
+        payload: { body: "Client webhook post-rotation integration" },
+      })
+      .expect(202);
+
+    const postMessage = await waitUntil(
+      async () => {
+        const message = await prisma.message.findUnique({
+          where: { id: postAccepted.body.messageId as string },
+        });
+        return message?.status === MessageStatus.SUBMITTED
+          && message.providerMessageId
+          ? message
+          : undefined;
       },
-    });
+      "post-rotation message submission",
+    );
 
     const postCall = await waitUntil(
       async () =>
@@ -756,7 +763,7 @@ describe("client webhook end-to-end certification", () => {
           try {
             return (
               (JSON.parse(entry.rawBody) as { id?: string }).id
-              === postRotationKey
+              === postMessage.providerMessageId
             );
           } catch {
             return false;
@@ -781,13 +788,19 @@ describe("client webhook end-to-end certification", () => {
 
     const persistedPost = await waitUntil(
       async () => {
-        const row = await prisma.clientWebhookDelivery.findUnique({
-          where: { id: postRotationDelivery.id },
+        const row = await prisma.clientWebhookDelivery.findFirst({
+          where: {
+            tenantId,
+            endpointId,
+            eventType: ClientWebhookEventType.MESSAGE_SUBMITTED,
+            sourceEventKey: postMessage.providerMessageId!,
+          },
         });
         return row?.deliveredAt ? row : undefined;
       },
       "post-rotation delivery completion",
     );
     expect(persistedPost.signingSecretVersion).toBe(2);
+    expect(persistedPost.sourceEventKey).toBe(postMessage.providerMessageId);
   });
 });
