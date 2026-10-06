@@ -109,6 +109,7 @@ export class ClientWebhookDeliveryProcessorService
           tenantId: true,
           url: true,
           active: true,
+          secretVersion: true,
           secretCiphertext: true,
           secretIv: true,
           secretTag: true,
@@ -129,11 +130,18 @@ export class ClientWebhookDeliveryProcessorService
 
       const body = JSON.stringify(delivery.payload);
       const timestamp = String(Math.floor(Date.now() / 1000));
-      const secret = this.secrets.decrypt({
-        secretCiphertext: endpoint.secretCiphertext,
-        secretIv: endpoint.secretIv,
-        secretTag: endpoint.secretTag,
-      });
+      const encryptedSecret = await this.resolveSigningSecret(
+        delivery,
+        endpoint,
+      );
+      if (!encryptedSecret) {
+        await this.failTerminal(
+          delivery,
+          "Client webhook signing-secret generation is unavailable",
+        );
+        return;
+      }
+      const secret = this.secrets.decrypt(encryptedSecret);
       const signature = signClientWebhook(secret, timestamp, body);
 
       responseStatus = await this.http.post(endpoint.url, body, {
@@ -225,6 +233,56 @@ export class ClientWebhookDeliveryProcessorService
     this.logger.warn(
       `Client webhook delivery ${delivery.id} failed terminally after attempt=${delivery.attemptCount}`,
     );
+  }
+
+  private async resolveSigningSecret(
+    delivery: ClientWebhookDelivery,
+    endpoint: {
+      id: string;
+      tenantId: string;
+      secretVersion: number;
+      secretCiphertext: string;
+      secretIv: string;
+      secretTag: string;
+    },
+  ): Promise<{
+    secretCiphertext: string;
+    secretIv: string;
+    secretTag: string;
+  } | undefined> {
+    if (delivery.signingSecretVersion === endpoint.secretVersion) {
+      return {
+        secretCiphertext: endpoint.secretCiphertext,
+        secretIv: endpoint.secretIv,
+        secretTag: endpoint.secretTag,
+      };
+    }
+
+    const retired =
+      await this.prisma.clientWebhookSigningSecret.findUnique({
+        where: {
+          endpointId_version: {
+            endpointId: endpoint.id,
+            version: delivery.signingSecretVersion,
+          },
+        },
+        select: {
+          tenantId: true,
+          secretCiphertext: true,
+          secretIv: true,
+          secretTag: true,
+        },
+      });
+
+    if (!retired || retired.tenantId !== delivery.tenantId) {
+      return undefined;
+    }
+
+    return {
+      secretCiphertext: retired.secretCiphertext,
+      secretIv: retired.secretIv,
+      secretTag: retired.secretTag,
+    };
   }
 
   private async claimDeliveries(
