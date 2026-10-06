@@ -11,3 +11,7 @@ coverage
 .idea
 .vscode
 src/generated/prisma
+
+# Never send isolated VPS runtime secrets/state into Docker build context.
+ops/test-vps/runtime.env
+ops/test-vps/state
