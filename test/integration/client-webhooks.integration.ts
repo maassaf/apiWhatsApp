@@ -284,6 +284,71 @@ describe("client webhook end-to-end certification", () => {
     await closeServer(metaServer);
   });
 
+  it("serializes concurrent endpoint creation at the active tenant cap", async () => {
+    const previousActiveCap =
+      process.env.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT;
+    const previousTotalCap =
+      process.env.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT;
+    process.env.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "2";
+    process.env.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "10";
+
+    let createdEndpointId: string | undefined;
+    try {
+      const requests = ["a", "b"].map((suffix) =>
+        request(app.getHttpServer())
+          .post("/api/v1/client-webhooks")
+          .set("X-API-Key", apiKey)
+          .send({
+            name: `cap-race-${suffix}-${Date.now()}`,
+            url: `http://127.0.0.1:65532/cap-race-${suffix}`,
+            events: [ClientWebhookEventType.MESSAGE_SUBMITTED],
+          }),
+      );
+
+      const responses = await Promise.all(requests);
+      const statuses = responses.map((response) => response.status).sort();
+      expect(statuses).toEqual([201, 409]);
+
+      const created = responses.find((response) => response.status === 201);
+      const rejected = responses.find((response) => response.status === 409);
+      expect(created?.body).toEqual(
+        expect.objectContaining({
+          id: expect.any(String),
+          active: true,
+          signingSecret: expect.any(String),
+        }),
+      );
+      expect(String(rejected?.body?.message ?? "")).toContain(
+        "active endpoint limit reached",
+      );
+
+      createdEndpointId = created?.body?.id as string | undefined;
+      expect(
+        await prisma.clientWebhookEndpoint.count({
+          where: { tenantId, active: true },
+        }),
+      ).toBe(2);
+    } finally {
+      if (createdEndpointId) {
+        await prisma.clientWebhookEndpoint.delete({
+          where: { id: createdEndpointId },
+        });
+      }
+      if (previousActiveCap === undefined) {
+        delete process.env.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT;
+      } else {
+        process.env.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT =
+          previousActiveCap;
+      }
+      if (previousTotalCap === undefined) {
+        delete process.env.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT;
+      } else {
+        process.env.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT =
+          previousTotalCap;
+      }
+    }
+  });
+
   it("returns the signing secret once and never exposes stored secret material", async () => {
     const list = await request(app.getHttpServer())
       .get("/api/v1/client-webhooks")
