@@ -212,6 +212,7 @@ enum ClientWebhookDeliveryAttemptOutcome {
   SUCCESS
   RETRY_SCHEDULED
   FAILED_TERMINAL
+  SUPERSEDED
 }
 
 model ClientWebhookDeliveryAttempt {
