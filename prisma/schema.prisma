@@ -117,7 +117,8 @@ model Tenant {
   conversationNotes ConversationNote[]
   mediaAssets       MediaAsset[]
   cannedResponses        InboxCannedResponse[]
-  clientWebhookEndpoints ClientWebhookEndpoint[]
+  clientWebhookEndpoints  ClientWebhookEndpoint[]
+  clientWebhookDeliveries ClientWebhookDelivery[]
 }
 
 model ApiKey {
@@ -171,10 +172,36 @@ model ClientWebhookEndpoint {
   active           Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
-  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries       ClientWebhookDelivery[]
 
   @@unique([tenantId, name])
   @@index([tenantId, active, updatedAt])
+}
+
+model ClientWebhookDelivery {
+  id                   String                @id @default(uuid()) @db.Uuid
+  tenantId             String                @db.Uuid
+  endpointId           String                @db.Uuid
+  eventType            String                @db.VarChar(80)
+  sourceEventKey       String                @db.VarChar(512)
+  payload              Json
+  attemptCount         Int                   @default(0)
+  nextAttemptAt        DateTime              @default(now())
+  processingLeaseUntil DateTime?
+  deliveredAt          DateTime?
+  failedAt             DateTime?
+  responseStatus       Int?
+  lastError            String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  endpoint             ClientWebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([endpointId, eventType, sourceEventKey])
+  @@index([deliveredAt, failedAt, nextAttemptAt, processingLeaseUntil, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([endpointId, createdAt])
 }
 
 model WhatsAppPhoneNumber {

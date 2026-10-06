@@ -8,6 +8,7 @@ describe("WebhookStatusService", () => {
   const messageUpdate = jest.fn();
   const statusEventCreate = jest.fn();
   const webhookUpdate = jest.fn();
+  const fanoutEnqueue = jest.fn();
 
   const transaction = jest.fn(async (callback: (client: unknown) => Promise<unknown>) =>
     callback({
@@ -22,7 +23,10 @@ describe("WebhookStatusService", () => {
     $transaction: transaction,
   } as unknown as PrismaService;
 
-  const service = new WebhookStatusService(prisma);
+  const service = new WebhookStatusService(
+    prisma,
+    { enqueue: fanoutEnqueue } as never,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -30,6 +34,7 @@ describe("WebhookStatusService", () => {
     statusEventCreate.mockResolvedValue({});
     messageUpdate.mockResolvedValue({});
     webhookUpdate.mockResolvedValue({});
+    fanoutEnqueue.mockResolvedValue(1);
   });
 
   it("advances a delivered message to read using the provider timestamp", async () => {
@@ -37,6 +42,7 @@ describe("WebhookStatusService", () => {
       {
         id: "7f6fd8fe-476a-4c7a-af8c-498528ecbf5a",
         status: MessageStatus.DELIVERED,
+        tenantId: "123e4567-e89b-12d3-a456-426614174000",
       },
     ]);
 
@@ -66,6 +72,20 @@ describe("WebhookStatusService", () => {
       where: { id: "7ab3f1da-fd64-42e4-89b6-f028c2591306" },
       data: expect.objectContaining({ processed: true }),
     });
+    expect(fanoutEnqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.any(Object) }),
+      {
+        tenantId: "123e4567-e89b-12d3-a456-426614174000",
+        eventType: "message.read",
+        sourceEventKey: "wamid.test-1:READ:1700000000",
+        occurredAt: new Date(1700000000 * 1000),
+        data: {
+          messageId: "7f6fd8fe-476a-4c7a-af8c-498528ecbf5a",
+          providerMessageId: "wamid.test-1",
+          status: MessageStatus.READ,
+        },
+      },
+    );
   });
 
   it("records but does not apply a delayed sent event after the locked message is already read", async () => {
@@ -73,6 +93,7 @@ describe("WebhookStatusService", () => {
       {
         id: "ac196dfc-e62c-4e5b-aeb2-29f1ff6d9095",
         status: MessageStatus.READ,
+        tenantId: "123e4567-e89b-12d3-a456-426614174000",
       },
     ]);
 
@@ -85,6 +106,7 @@ describe("WebhookStatusService", () => {
       data: expect.objectContaining({ status: MessageStatus.SENT }),
     });
     expect(messageUpdate).not.toHaveBeenCalled();
+    expect(fanoutEnqueue).not.toHaveBeenCalled();
     expect(webhookUpdate).toHaveBeenCalled();
   });
 
@@ -93,6 +115,7 @@ describe("WebhookStatusService", () => {
       {
         id: "fc91b640-d290-42ad-89cc-30f76122098c",
         status: MessageStatus.SUBMITTED,
+        tenantId: "123e4567-e89b-12d3-a456-426614174000",
       },
     ]);
 
@@ -115,6 +138,17 @@ describe("WebhookStatusService", () => {
         failedAt: new Date(1700000002 * 1000),
       }),
     });
+    expect(fanoutEnqueue).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({
+        eventType: "message.failed",
+        sourceEventKey: "wamid.test-3:FAILED:1700000002",
+        data: expect.objectContaining({
+          errorCode: "131047",
+          status: MessageStatus.FAILED,
+        }),
+      }),
+    );
   });
 
   it("marks an event processed when the provider message is unknown", async () => {

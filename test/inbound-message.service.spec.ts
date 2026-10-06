@@ -11,6 +11,7 @@ describe("InboundMessageService", () => {
   const contactUpsert = jest.fn();
   const contactUpdateMany = jest.fn();
   const findByProviderPhoneNumberId = jest.fn();
+  const fanoutEnqueue = jest.fn();
 
   const transaction = {
     message: {
@@ -31,7 +32,13 @@ describe("InboundMessageService", () => {
     message: { findUnique: messageFindUnique },
   };
   const phoneNumbers = { findByProviderPhoneNumberId };
-  const service = new InboundMessageService(prisma as never, phoneNumbers as never, undefined as never);
+  const service = new InboundMessageService(
+    prisma as never,
+    phoneNumbers as never,
+    undefined as never,
+    undefined,
+    { enqueue: fanoutEnqueue } as never,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -40,6 +47,7 @@ describe("InboundMessageService", () => {
     contactUpsert.mockResolvedValue({ id: "contact-1" });
     contactUpdateMany.mockResolvedValue({ count: 1 });
     messageCreate.mockResolvedValue({ id: "message-1", conversationId: null });
+    fanoutEnqueue.mockResolvedValue(1);
   });
 
   it("resolves the tenant from metadata.phone_number_id and opens a 24-hour service window", async () => {
@@ -81,6 +89,23 @@ describe("InboundMessageService", () => {
       }),
       select: { id: true, conversationId: true },
     });
+    expect(fanoutEnqueue).toHaveBeenCalledWith(
+      transaction,
+      {
+        tenantId: TENANT_ID,
+        eventType: "message.received",
+        sourceEventKey: "wamid.inbound-1",
+        occurredAt: inboundAt,
+        data: {
+          messageId: "message-1",
+          providerMessageId: "wamid.inbound-1",
+          contactId: "contact-1",
+          senderId: SENDER_ID,
+          conversationId: null,
+          type: MessageType.TEXT,
+        },
+      },
+    );
   });
 
   it("does not duplicate an inbound provider message", async () => {
@@ -90,6 +115,7 @@ describe("InboundMessageService", () => {
 
     expect(contactUpsert).not.toHaveBeenCalled();
     expect(messageCreate).not.toHaveBeenCalled();
+    expect(fanoutEnqueue).not.toHaveBeenCalled();
   });
 });
 
