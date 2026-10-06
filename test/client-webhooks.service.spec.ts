@@ -14,6 +14,8 @@ describe("ClientWebhooksService", () => {
   const endpointFindMany = jest.fn();
   const endpointFindFirst = jest.fn();
   const endpointUpdate = jest.fn();
+  const retiredSecretCreate = jest.fn();
+  const queryRaw = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn();
 
@@ -23,6 +25,10 @@ describe("ClientWebhooksService", () => {
       findFirst: endpointFindFirst,
       update: endpointUpdate,
     },
+    clientWebhookSigningSecret: {
+      create: retiredSecretCreate,
+    },
+    $queryRaw: queryRaw,
     auditLog: { create: auditCreate },
   };
 
@@ -64,12 +70,15 @@ describe("ClientWebhooksService", () => {
     secretCiphertext: "ciphertext",
     secretIv: "iv",
     secretTag: "tag",
+    secretVersion: 1,
     createdAt: new Date("2026-10-06T00:00:00.000Z"),
     updatedAt: new Date("2026-10-06T00:00:00.000Z"),
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    queryRaw.mockResolvedValue([{ locked: 1 }]);
+    retiredSecretCreate.mockResolvedValue({});
     transaction.mockImplementation(
       async (callback: (client: typeof transactionClient) => Promise<unknown>) =>
         callback(transactionClient),
@@ -178,24 +187,62 @@ describe("ClientWebhooksService", () => {
 
   it("rotates the signing secret without placing it in the audit row", async () => {
     endpointFindFirst.mockResolvedValue(endpoint);
-    endpointUpdate.mockResolvedValue(endpoint);
+    endpointUpdate.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+    });
 
     const result = await service.rotateSecret(principal, endpoint.id, {});
 
     expect(result.signingSecret).toBe("one-time-signing-secret");
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(retiredSecretCreate).toHaveBeenCalledWith({
+      data: {
+        tenantId: principal.tenantId,
+        endpointId: endpoint.id,
+        version: 1,
+        secretCiphertext: "ciphertext",
+        secretIv: "iv",
+        secretTag: "tag",
+        retiredAt: expect.any(Date),
+      },
+    });
     expect(endpointUpdate).toHaveBeenCalledWith({
       where: { id: endpoint.id },
       data: {
         secretCiphertext: "ciphertext",
         secretIv: "iv",
         secretTag: "tag",
+        secretVersion: { increment: 1 },
       },
     });
 
     const auditPayload = JSON.stringify(auditCreate.mock.calls.at(-1)?.[0]);
     expect(auditPayload).toContain("client_webhook.secret_rotated");
+    expect(auditPayload).toContain('"previousSecretVersion":1');
+    expect(auditPayload).toContain('"currentSecretVersion":2');
     expect(auditPayload).not.toContain("one-time-signing-secret");
     expect(auditPayload).not.toContain("ciphertext");
+  });
+
+  it("serializes rotation before reading and archiving the current generation", async () => {
+    endpointFindFirst.mockResolvedValue(endpoint);
+    endpointUpdate.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+    });
+
+    await service.rotateSecret(principal, endpoint.id, {});
+
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      endpointFindFirst.mock.invocationCallOrder[0]!,
+    );
+    expect(endpointFindFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      retiredSecretCreate.mock.invocationCallOrder[0]!,
+    );
+    expect(retiredSecretCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      endpointUpdate.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("surfaces unavailable secret configuration without persisting a partial endpoint", async () => {
