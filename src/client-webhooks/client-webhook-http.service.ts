@@ -127,6 +127,16 @@ export class ClientWebhookHttpService {
     };
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (callback: () => void) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(absoluteTimer);
+        callback();
+      };
+
       const requester = secure ? https.request : http.request;
       const request = requester(
         {
@@ -152,10 +162,20 @@ export class ClientWebhookHttpService {
         },
         (response) => {
           const status = response.statusCode ?? 0;
-          response.resume();
-          resolve(status);
+          response.destroy();
+          finish(() => resolve(status));
         },
       );
+
+      const absoluteTimer = setTimeout(() => {
+        request.destroy(
+          new ClientWebhookHttpError(
+            "Client webhook request timed out",
+            true,
+          ),
+        );
+      }, timeoutMs);
+      absoluteTimer.unref();
 
       request.setTimeout(timeoutMs, () => {
         request.destroy(
@@ -167,15 +187,17 @@ export class ClientWebhookHttpService {
       });
 
       request.on("error", (error) => {
-        reject(
-          error instanceof ClientWebhookHttpError
-            ? error
-            : new ClientWebhookHttpError(
-                `Client webhook request failed: ${
-                  error instanceof Error ? error.message : String(error)
-                }`,
-                true,
-              ),
+        finish(() =>
+          reject(
+            error instanceof ClientWebhookHttpError
+              ? error
+              : new ClientWebhookHttpError(
+                  `Client webhook request failed: ${
+                    error instanceof Error ? error.message : String(error)
+                  }`,
+                  true,
+                ),
+          ),
         );
       });
 
