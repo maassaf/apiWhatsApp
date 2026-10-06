@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import request from "supertest";
 import { ApiScope } from "../../src/auth/auth.constants.js";
 import { generateApiKey, hashApiKey } from "../../src/auth/api-key.util.js";
+import { ClientWebhookEventType } from "../../src/client-webhooks/client-webhook.types.js";
 import {
   ConversationPriority,
   ConversationStatus,
@@ -15,6 +16,7 @@ import { PrismaService } from "../../src/prisma/prisma.service.js";
 const PHONE = "96171111222";
 const API_KEY_HASH_SECRET = "inbox-integration-api-key-hash-secret-0123456789";
 const META_APP_SECRET = "inbox-integration-meta-app-secret";
+const CLIENT_WEBHOOK_KEY = Buffer.alloc(32, 11).toString("base64");
 
 function requireInfrastructure(): void {
   for (const name of ["DATABASE_URL", "REDIS_URL", "RABBITMQ_URL"] as const) {
@@ -100,12 +102,14 @@ describe("agent inbox integration", () => {
   let apiKey: string;
   let senderId: string;
   let providerPhoneNumberId: string;
+  let clientWebhookEndpointId: string;
 
   beforeAll(async () => {
     requireInfrastructure();
 
     process.env.NODE_ENV = "test";
     process.env.API_KEY_HASH_SECRET = API_KEY_HASH_SECRET;
+    process.env.CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY = CLIENT_WEBHOOK_KEY;
     process.env.META_GRAPH_API_VERSION = "v99.0";
     process.env.META_APP_SECRET = META_APP_SECRET;
     process.env.META_WEBHOOK_VERIFY_TOKEN = "inbox-integration-verify-token";
@@ -150,6 +154,8 @@ describe("agent inbox integration", () => {
           ApiScope.INBOX_WRITE,
           ApiScope.MESSAGES_READ,
           ApiScope.MESSAGES_WRITE,
+          ApiScope.CLIENT_WEBHOOKS_READ,
+          ApiScope.CLIENT_WEBHOOKS_WRITE,
         ],
       },
     });
@@ -167,6 +173,20 @@ describe("agent inbox integration", () => {
       },
     });
     senderId = sender.id;
+
+    const webhook = await request(app.getHttpServer())
+      .post("/api/v1/client-webhooks")
+      .set("X-API-Key", apiKey)
+      .send({
+        name: "Inbox lifecycle integration",
+        url: "http://127.0.0.1:65534/inbox-lifecycle",
+        events: [
+          ClientWebhookEventType.CONVERSATION_OPENED,
+          ClientWebhookEventType.CONVERSATION_RESOLVED,
+        ],
+      })
+      .expect(201);
+    clientWebhookEndpointId = webhook.body.id as string;
   });
 
   afterAll(async () => {
@@ -180,6 +200,7 @@ describe("agent inbox integration", () => {
         await prisma.outboxEvent.deleteMany({ where: { aggregateId: { in: messageIds } } });
         await prisma.message.deleteMany({ where: { id: { in: messageIds } } });
       }
+      await prisma.clientWebhookEndpoint.deleteMany({ where: { tenantId } });
       await prisma.conversationNote.deleteMany({ where: { tenantId } });
       await prisma.conversation.deleteMany({ where: { tenantId } });
       await prisma.inboxAgent.deleteMany({ where: { tenantId } });
@@ -220,6 +241,25 @@ describe("agent inbox integration", () => {
     expect(conversation.status).toBe(ConversationStatus.OPEN);
     expect(conversation.unreadCount).toBe(1);
     expect(conversation.lastInboundAt).not.toBeNull();
+    expect(conversation.lifecycleRevision).toBe(1);
+
+    const openedInitial = await prisma.clientWebhookDelivery.findFirstOrThrow({
+      where: {
+        tenantId,
+        endpointId: clientWebhookEndpointId,
+        eventType: ClientWebhookEventType.CONVERSATION_OPENED,
+        sourceEventKey: `conversation:${conversationId}:opened:1`,
+      },
+    });
+    expect(openedInitial.payload).toEqual(
+      expect.objectContaining({
+        type: ClientWebhookEventType.CONVERSATION_OPENED,
+        data: expect.objectContaining({
+          conversationId,
+          lifecycleRevision: 1,
+        }),
+      }),
+    );
 
     await request(app.getHttpServer())
       .post(`/api/v1/inbox/conversations/${conversationId}/read`)
@@ -249,6 +289,21 @@ describe("agent inbox integration", () => {
       })
       .expect(200);
 
+    expect(
+      await prisma.clientWebhookDelivery.count({
+        where: {
+          tenantId,
+          endpointId: clientWebhookEndpointId,
+          eventType: {
+            in: [
+              ClientWebhookEventType.CONVERSATION_OPENED,
+              ClientWebhookEventType.CONVERSATION_RESOLVED,
+            ],
+          },
+        },
+      }),
+    ).toBe(1);
+
     await request(app.getHttpServer())
       .post(`/api/v1/inbox/conversations/${conversationId}/notes`)
       .set("X-API-Key", apiKey)
@@ -264,6 +319,22 @@ describe("agent inbox integration", () => {
     conversation = await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } });
     expect(conversation.status).toBe(ConversationStatus.RESOLVED);
     expect(conversation.resolvedAt).not.toBeNull();
+    expect(conversation.lifecycleRevision).toBe(2);
+
+    await expect(
+      prisma.clientWebhookDelivery.findFirstOrThrow({
+        where: {
+          tenantId,
+          endpointId: clientWebhookEndpointId,
+          eventType: ClientWebhookEventType.CONVERSATION_RESOLVED,
+          sourceEventKey: `conversation:${conversationId}:resolved:2`,
+        },
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        sourceEventKey: `conversation:${conversationId}:resolved:2`,
+      }),
+    );
 
     const secondProviderMessageId = `wamid.inbox.second.${Date.now()}`;
     const secondTimestamp = String(Number(firstTimestamp) + 1);
@@ -288,6 +359,22 @@ describe("agent inbox integration", () => {
     expect(conversation.status).toBe(ConversationStatus.OPEN);
     expect(conversation.resolvedAt).toBeNull();
     expect(conversation.unreadCount).toBe(1);
+    expect(conversation.lifecycleRevision).toBe(3);
+
+    await expect(
+      prisma.clientWebhookDelivery.findFirstOrThrow({
+        where: {
+          tenantId,
+          endpointId: clientWebhookEndpointId,
+          eventType: ClientWebhookEventType.CONVERSATION_OPENED,
+          sourceEventKey: `conversation:${conversationId}:opened:3`,
+        },
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        sourceEventKey: `conversation:${conversationId}:opened:3`,
+      }),
+    );
 
     const outbound = await request(app.getHttpServer())
       .post("/api/v1/messages")
@@ -324,5 +411,34 @@ describe("agent inbox integration", () => {
     expect(new Set(history.body.items.map((message: { conversationId?: string }) => message.conversationId))).toEqual(
       new Set([conversationId]),
     );
+
+    const lifecycleDeliveries = await prisma.clientWebhookDelivery.findMany({
+      where: {
+        tenantId,
+        endpointId: clientWebhookEndpointId,
+        eventType: {
+          in: [
+            ClientWebhookEventType.CONVERSATION_OPENED,
+            ClientWebhookEventType.CONVERSATION_RESOLVED,
+          ],
+        },
+      },
+      orderBy: { createdAt: "asc" },
+      select: { eventType: true, sourceEventKey: true },
+    });
+    expect(lifecycleDeliveries).toEqual([
+      {
+        eventType: ClientWebhookEventType.CONVERSATION_OPENED,
+        sourceEventKey: `conversation:${conversationId}:opened:1`,
+      },
+      {
+        eventType: ClientWebhookEventType.CONVERSATION_RESOLVED,
+        sourceEventKey: `conversation:${conversationId}:resolved:2`,
+      },
+      {
+        eventType: ClientWebhookEventType.CONVERSATION_OPENED,
+        sourceEventKey: `conversation:${conversationId}:opened:3`,
+      },
+    ]);
   });
 });
