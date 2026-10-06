@@ -49,12 +49,21 @@ project_name="${APIWHATSAPP_TEST_PROJECT:-apiwhatsapp-test}"
 
 compose=(docker compose --project-name "$project_name" --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 existing_project_containers="$("${compose[@]}" ps --all -q 2>/dev/null || true)"
+existing_project_resources=""
+for resource in   "${project_name}_postgres_data"   "${project_name}_redis_data"   "${project_name}_rabbitmq_data"; do
+  if docker volume inspect "$resource" >/dev/null 2>&1; then
+    existing_project_resources="$existing_project_resources volume:$resource"
+  fi
+done
+if docker network inspect "${project_name}_default" >/dev/null 2>&1; then
+  existing_project_resources="$existing_project_resources network:${project_name}_default"
+fi
 
 if [[ -f "$PROJECT_MARKER" ]]; then
   recorded_project="$(cat "$PROJECT_MARKER")"
   [[ "$recorded_project" == "$project_name" ]] || fail "Configured Compose project does not match the recorded apiWhatsApp test project"
-elif [[ -n "$existing_project_containers" ]]; then
-  fail "Compose project $project_name already exists without an apiWhatsApp test ownership marker"
+elif [[ -n "$existing_project_containers" || -n "$existing_project_resources" ]]; then
+  fail "Compose project $project_name already has containers/volumes/network without an apiWhatsApp test ownership marker"
 fi
 
 project_has_api="$("${compose[@]}" ps -q api 2>/dev/null || true)"
