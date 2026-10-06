@@ -7,10 +7,13 @@ import { hashApiKey } from "../src/auth/api-key.util.js";
 
 interface TestRequest {
   headers: Record<string, string | undefined>;
+  ip?: string;
+  socket?: { remoteAddress?: string };
   principal?: {
     tenantId: string;
     apiKeyId: string;
     scopes: string[];
+    allowedCidrs?: string[];
   };
 }
 
@@ -73,6 +76,7 @@ describe("ApiKeyGuard", () => {
       revokedAt: null,
       lastUsedAt: new Date(),
       scopes: ["messages:read"],
+      allowedCidrs: [],
       tenant: { status: TenantStatus.ACTIVE },
     });
 
@@ -85,6 +89,56 @@ describe("ApiKeyGuard", () => {
       tenantId: "tenant-1",
       apiKeyId: "api-key-1",
       scopes: ["messages:read"],
+      allowedCidrs: [],
     });
+  });
+
+  it("allows a network-restricted key from an admitted address", async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    const rawKey = "wapi_0123456789ab_network-allowed";
+    const request: TestRequest = {
+      headers: { "x-api-key": rawKey },
+      ip: "203.0.113.25",
+    };
+
+    findUnique.mockResolvedValue({
+      id: "api-key-2",
+      tenantId: "tenant-1",
+      active: true,
+      revokedAt: null,
+      lastUsedAt: new Date(),
+      scopes: ["messages:read"],
+      allowedCidrs: ["203.0.113.0/24"],
+      tenant: { status: TenantStatus.ACTIVE },
+    });
+
+    await expect(guard.canActivate(createContext(request))).resolves.toBe(true);
+    expect(request.principal?.allowedCidrs).toEqual(["203.0.113.0/24"]);
+  });
+
+  it("rejects a valid API key used from outside its network allowlist", async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    const rawKey = "wapi_0123456789ab_network-blocked";
+    const request: TestRequest = {
+      headers: { "x-api-key": rawKey },
+      ip: "198.51.100.20",
+    };
+
+    findUnique.mockResolvedValue({
+      id: "api-key-3",
+      tenantId: "tenant-1",
+      active: true,
+      revokedAt: null,
+      lastUsedAt: new Date(),
+      scopes: ["messages:read"],
+      allowedCidrs: ["203.0.113.0/24"],
+      tenant: { status: TenantStatus.ACTIVE },
+    });
+
+    await expect(guard.canActivate(createContext(request))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(request.principal).toBeUndefined();
+    expect(update).not.toHaveBeenCalled();
   });
 });

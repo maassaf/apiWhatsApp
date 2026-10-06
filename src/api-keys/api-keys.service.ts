@@ -1,7 +1,12 @@
-import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { AuditRequestContext } from "../audit/audit.types.js";
 import type { ApiPrincipal } from "../auth/auth.types.js";
 import { generateApiKey, hashApiKey } from "../auth/api-key.util.js";
+import {
+  equalNetworkBoundary,
+  NetworkAllowlistError,
+  normalizeAllowedCidrs,
+} from "../auth/network-allowlist.util.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateApiKeyDto } from "./dto/create-api-key.dto.js";
@@ -15,6 +20,25 @@ export class ApiKeysService {
     const unauthorizedScopes = requestedScopes.filter((scope) => !principal.scopes.includes(scope));
     if (unauthorizedScopes.length > 0) {
       throw new ForbiddenException(`Cannot grant scopes not held by the current API key: ${unauthorizedScopes.join(", ")}`);
+    }
+
+    let allowedCidrs: string[];
+    try {
+      allowedCidrs = normalizeAllowedCidrs(dto.allowedCidrs);
+    } catch (error) {
+      if (error instanceof NetworkAllowlistError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    if (
+      (principal.allowedCidrs ?? []).length > 0
+      && !equalNetworkBoundary(principal.allowedCidrs ?? [], allowedCidrs)
+    ) {
+      throw new ForbiddenException(
+        "A network-restricted API key may only delegate a child key with the same network boundary",
+      );
     }
 
     const hashSecret = process.env.API_KEY_HASH_SECRET;
@@ -33,6 +57,7 @@ export class ApiKeysService {
           prefix: generated.prefix,
           keyHash,
           scopes: requestedScopes,
+          allowedCidrs,
         },
       });
 
@@ -47,6 +72,7 @@ export class ApiKeysService {
             name: created.name,
             prefix: created.prefix,
             scopes: created.scopes,
+            allowedCidrs: created.allowedCidrs,
           }),
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
@@ -71,6 +97,7 @@ export class ApiKeysService {
         name: true,
         prefix: true,
         scopes: true,
+        allowedCidrs: true,
         active: true,
         lastUsedAt: true,
         createdAt: true,
@@ -109,6 +136,7 @@ export class ApiKeysService {
             name: revoked.name,
             prefix: revoked.prefix,
             scopes: revoked.scopes,
+            allowedCidrs: revoked.allowedCidrs,
           }),
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
@@ -124,6 +152,7 @@ export class ApiKeysService {
     name: string;
     prefix: string;
     scopes: string[];
+    allowedCidrs: string[];
     active: boolean;
     lastUsedAt: Date | null;
     createdAt: Date;
@@ -134,6 +163,7 @@ export class ApiKeysService {
       name: apiKey.name,
       prefix: apiKey.prefix,
       scopes: apiKey.scopes,
+      allowedCidrs: apiKey.allowedCidrs,
       active: apiKey.active,
       lastUsedAt: apiKey.lastUsedAt,
       createdAt: apiKey.createdAt,

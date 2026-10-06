@@ -59,6 +59,7 @@ describe("ApiKeysService", () => {
       prefix: data.prefix,
       keyHash: data.keyHash,
       scopes: data.scopes,
+      allowedCidrs: data.allowedCidrs,
       active: true,
       lastUsedAt: null,
       createdAt: new Date("2026-09-08T20:30:00.000Z"),
@@ -76,6 +77,7 @@ describe("ApiKeysService", () => {
     expect(result.key).toEqual(expect.objectContaining({
       name: "reporting",
       scopes: [ApiScope.MESSAGES_READ],
+      allowedCidrs: [],
       active: true,
     }));
 
@@ -86,6 +88,102 @@ describe("ApiKeysService", () => {
     expect(auditPayload).not.toContain(result.apiKey);
     expect(auditPayload).not.toContain(String(persisted.data.keyHash));
     expect(auditPayload).toContain("api_key.created");
+  });
+
+  it("normalizes allowed networks before persistence and audit", async () => {
+    apiKeyCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "c8631a6f-e850-42a2-9767-88d9357f2a8f",
+      name: data.name,
+      prefix: data.prefix,
+      keyHash: data.keyHash,
+      scopes: data.scopes,
+      allowedCidrs: data.allowedCidrs,
+      active: true,
+      lastUsedAt: null,
+      createdAt: new Date("2026-10-05T23:00:00.000Z"),
+      revokedAt: null,
+    }));
+    auditCreate.mockResolvedValue({});
+
+    const result = await service.create(
+      principal,
+      {},
+      {
+        name: "network-bound",
+        scopes: [ApiScope.MESSAGES_READ],
+        allowedCidrs: ["203.0.113.10", "2001:db8::10"],
+      },
+    );
+
+    expect(result.key.allowedCidrs).toEqual(["2001:db8::10/128", "203.0.113.10/32"]);
+    expect(apiKeyCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        allowedCidrs: ["2001:db8::10/128", "203.0.113.10/32"],
+      }),
+    });
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: expect.objectContaining({
+          allowedCidrs: ["2001:db8::10/128", "203.0.113.10/32"],
+        }),
+      }),
+    });
+  });
+
+  it("prevents a restricted delegated key from widening its network boundary", async () => {
+    await expect(
+      service.create(
+        {
+          ...principal,
+          allowedCidrs: ["203.0.113.0/24"],
+        },
+        {},
+        {
+          name: "wider-network",
+          scopes: [ApiScope.MESSAGES_READ],
+          allowedCidrs: ["0.0.0.0/0"],
+        },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it("allows a restricted delegated key to preserve the same normalized network boundary", async () => {
+    apiKeyCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "7cd13db1-fb51-4abc-9789-b72d7f09927b",
+      name: data.name,
+      prefix: data.prefix,
+      keyHash: data.keyHash,
+      scopes: data.scopes,
+      allowedCidrs: data.allowedCidrs,
+      active: true,
+      lastUsedAt: null,
+      createdAt: new Date("2026-10-05T23:00:00.000Z"),
+      revokedAt: null,
+    }));
+    auditCreate.mockResolvedValue({});
+
+    await expect(
+      service.create(
+        {
+          ...principal,
+          allowedCidrs: ["203.0.113.10"],
+        },
+        {},
+        {
+          name: "same-network",
+          scopes: [ApiScope.MESSAGES_READ],
+          allowedCidrs: ["203.0.113.10/32"],
+        },
+      ),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        key: expect.objectContaining({
+          allowedCidrs: ["203.0.113.10/32"],
+        }),
+      }),
+    );
   });
 
   it("revokes a tenant API key and writes the audit event in the same transaction", async () => {
@@ -106,6 +204,7 @@ describe("ApiKeysService", () => {
       name: "reporting",
       prefix: "0123456789ab",
       scopes: [ApiScope.MESSAGES_READ],
+      allowedCidrs: [],
       active: false,
       lastUsedAt: null,
       createdAt: new Date(),

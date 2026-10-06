@@ -4,6 +4,7 @@ import { TenantStatus } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { IS_PUBLIC_KEY } from "./auth.constants.js";
 import { hashApiKey } from "./api-key.util.js";
+import { isAddressAllowed } from "./network-allowlist.util.js";
 import { ApiPrincipal } from "./auth.types.js";
 
 const LAST_USED_WRITE_INTERVAL_MS = 15 * 60 * 1000;
@@ -24,7 +25,12 @@ export class ApiKeyGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{ headers: Record<string, string | string[] | undefined>; principal?: ApiPrincipal }>();
+    const request = context.switchToHttp().getRequest<{
+      headers: Record<string, string | string[] | undefined>;
+      ip?: string;
+      socket?: { remoteAddress?: string };
+      principal?: ApiPrincipal;
+    }>();
     const rawHeader = request.headers["x-api-key"];
     const rawKey = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     if (!rawKey) {
@@ -46,10 +52,16 @@ export class ApiKeyGuard implements CanActivate {
       throw new UnauthorizedException("Invalid or inactive API key");
     }
 
+    const clientAddress = request.ip || request.socket?.remoteAddress;
+    if (!isAddressAllowed(clientAddress, apiKey.allowedCidrs)) {
+      throw new UnauthorizedException("Invalid or inactive API key");
+    }
+
     request.principal = {
       tenantId: apiKey.tenantId,
       apiKeyId: apiKey.id,
       scopes: apiKey.scopes,
+      allowedCidrs: apiKey.allowedCidrs,
     };
 
     if (!apiKey.lastUsedAt || Date.now() - apiKey.lastUsedAt.getTime() >= LAST_USED_WRITE_INTERVAL_MS) {

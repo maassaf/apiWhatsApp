@@ -158,6 +158,8 @@ audit:read
 
 A delegated API key cannot create another key with privileges it does not itself hold.
 
+API keys can also carry an optional IPv4/IPv6 CIDR allowlist. Existing keys remain unrestricted; restricted keys fail closed outside their trusted networks and cannot delegate a child key with a broader network boundary. See `docs/api-key-network-allowlists.md`.
+
 ## Messaging API
 
 ```text
