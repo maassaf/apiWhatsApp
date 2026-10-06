@@ -12,6 +12,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const endpointFindUnique = jest.fn();
   const deliveryUpdateMany = jest.fn();
   const attemptCreate = jest.fn();
+  const attemptCreateMany = jest.fn();
   const retiredSecretFindUnique = jest.fn();
   const transaction = jest.fn();
   const decrypt = jest.fn();
@@ -20,7 +21,10 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
   const transactionClient = {
     clientWebhookDelivery: { updateMany: deliveryUpdateMany },
-    clientWebhookDeliveryAttempt: { create: attemptCreate },
+    clientWebhookDeliveryAttempt: {
+      create: attemptCreate,
+      createMany: attemptCreateMany,
+    },
   };
 
   const prisma = {
@@ -92,6 +96,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       ) => callback(transactionClient),
     );
     attemptCreate.mockResolvedValue({});
+    attemptCreateMany.mockResolvedValue({ count: 1 });
     configGet.mockReturnValue(undefined);
     queryRaw.mockResolvedValue([]);
     endpointFindUnique.mockResolvedValue(endpoint);
@@ -193,7 +198,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     });
   });
 
-  it("does not append attempt evidence when a stale worker has lost its lease", async () => {
+  it("records a stale real HTTP attempt as SUPERSEDED without changing durable state", async () => {
     deliveryUpdateMany.mockResolvedValue({ count: 0 });
 
     await privateService.processDelivery(delivery);
@@ -216,6 +221,22 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       },
     });
     expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId: delivery.tenantId,
+          endpointId: delivery.endpointId,
+          deliveryId: delivery.id,
+          redriveSequence: delivery.redriveCount,
+          attemptNumber: delivery.attemptCount,
+          outcome: "SUPERSEDED",
+          responseStatus: 204,
+          errorSummary:
+            "Lease ownership changed before outcome persistence",
+        }),
+      ],
+      skipDuplicates: true,
+    });
   });
 
   it("does not persist an outcome when the claimed delivery object has no active lease", async () => {
@@ -227,6 +248,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     expect(httpPost).toHaveBeenCalledTimes(1);
     expect(deliveryUpdateMany).not.toHaveBeenCalled();
     expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).not.toHaveBeenCalled();
   });
 
   it("uses the retired encrypted generation captured by an older durable delivery", async () => {
