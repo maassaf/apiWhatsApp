@@ -292,6 +292,13 @@ function validateApiProductionConfigOnly(config: EnvironmentConfig, issues: Vali
   requireText(config, issues, "META_APP_SECRET", 16);
   requireText(config, issues, "METRICS_BEARER_TOKEN", 32);
   validateInteger(config, issues, "PORT", 1, 65535);
+  validateInteger(
+    config,
+    issues,
+    "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT",
+    1,
+    100,
+  );
   validateMediaProductionConfig(config, issues);
 }
 
