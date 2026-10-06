@@ -215,6 +215,9 @@ describe("ClientWebhooksService", () => {
     expect(healthSql).toContain(
       "'FAILED_TERMINAL'::\"ClientWebhookDeliveryAttemptOutcome\"",
     );
+    expect(healthSql).toContain('"ClientWebhookDelivery" AS legacy');
+    expect(healthSql).toContain("NOT EXISTS");
+    expect(healthSql).toContain('MAX(d."failedAt")');
 
     expect(result).toEqual({
       endpointId: endpoint.id,
