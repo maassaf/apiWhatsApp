@@ -1,0 +1,264 @@
+import { jest } from "@jest/globals";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from "@nestjs/common";
+import { ApiScope } from "../src/auth/auth.constants.js";
+import {
+  ClientWebhookDeliveriesService,
+} from "../src/client-webhooks/client-webhook-deliveries.service.js";
+import {
+  ClientWebhookDeliveryState,
+} from "../src/client-webhooks/dto/client-webhook-delivery-query.dto.js";
+
+describe("ClientWebhookDeliveriesService", () => {
+  const deliveryFindFirst = jest.fn();
+  const deliveryFindMany = jest.fn();
+  const deliveryUpdateMany = jest.fn();
+  const deliveryFindFirstOrThrow = jest.fn();
+  const auditCreate = jest.fn();
+  const transaction = jest.fn();
+
+  const transactionClient = {
+    clientWebhookDelivery: {
+      findFirst: deliveryFindFirst,
+      updateMany: deliveryUpdateMany,
+      findFirstOrThrow: deliveryFindFirstOrThrow,
+    },
+    auditLog: { create: auditCreate },
+  };
+
+  const prisma = {
+    clientWebhookDelivery: {
+      findFirst: deliveryFindFirst,
+      findMany: deliveryFindMany,
+    },
+    $transaction: transaction,
+  };
+
+  const service = new ClientWebhookDeliveriesService(prisma as never);
+  const principal = {
+    tenantId: "123e4567-e89b-12d3-a456-426614174000",
+    apiKeyId: "1dd2cc1d-c7c8-4822-ab16-29700ee9d3d4",
+    scopes: [
+      ApiScope.CLIENT_WEBHOOKS_READ,
+      ApiScope.CLIENT_WEBHOOKS_WRITE,
+    ],
+  };
+
+  const baseRow = {
+    id: "36c0d948-7360-4c15-91ea-0ab9f5bb7567",
+    endpointId: "0f720b60-33f5-4bdf-996d-ad6b8876e3ce",
+    eventType: "message.delivered",
+    sourceEventKey: "wamid.1:DELIVERED:1700000000",
+    attemptCount: 3,
+    nextAttemptAt: new Date("2026-10-06T00:00:00.000Z"),
+    processingLeaseUntil: null,
+    deliveredAt: null,
+    failedAt: new Date("2026-10-06T00:05:00.000Z"),
+    responseStatus: 400,
+    lastError: "Client webhook returned HTTP 400",
+    createdAt: new Date("2026-10-06T00:00:00.000Z"),
+    updatedAt: new Date("2026-10-06T00:05:00.000Z"),
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    transaction.mockImplementation(
+      async (callback: (client: typeof transactionClient) => Promise<unknown>) =>
+        callback(transactionClient),
+    );
+    deliveryFindMany.mockResolvedValue([]);
+    deliveryUpdateMany.mockResolvedValue({ count: 1 });
+    deliveryFindFirstOrThrow.mockResolvedValue({
+      ...baseRow,
+      attemptCount: 0,
+      nextAttemptAt: new Date(),
+      failedAt: null,
+      responseStatus: null,
+      lastError: null,
+    });
+    auditCreate.mockResolvedValue({});
+  });
+
+  it("lists tenant delivery metadata without selecting raw payload or secrets", async () => {
+    deliveryFindMany.mockResolvedValue([
+      baseRow,
+      {
+        ...baseRow,
+        id: "ab5e774b-d1bc-4c42-9c8b-b022a381ae3f",
+        failedAt: null,
+        responseStatus: null,
+        lastError: null,
+      },
+    ]);
+
+    const result = await service.list(principal.tenantId, {
+      status: "all",
+      limit: 50,
+    });
+
+    expect(deliveryFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId: principal.tenantId,
+        }),
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 51,
+        select: expect.not.objectContaining({
+          payload: true,
+        }),
+      }),
+    );
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        id: baseRow.id,
+        state: ClientWebhookDeliveryState.FAILED,
+      }),
+    );
+    expect(JSON.stringify(result)).not.toContain("payload");
+    expect(JSON.stringify(result)).not.toContain("secretCiphertext");
+  });
+
+  it("rejects a cursor that does not belong to the tenant", async () => {
+    deliveryFindFirst.mockResolvedValue(null);
+
+    await expect(
+      service.list(principal.tenantId, {
+        status: "all",
+        limit: 50,
+        cursor: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(deliveryFindMany).not.toHaveBeenCalled();
+  });
+
+  it("applies failed-state filtering without losing cursor ordering predicates", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      createdAt: new Date("2026-10-06T01:00:00.000Z"),
+    });
+
+    await service.list(principal.tenantId, {
+      status: ClientWebhookDeliveryState.FAILED,
+      endpointId: baseRow.endpointId,
+      eventType: "message.delivered" as never,
+      cursor: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      limit: 25,
+    });
+
+    expect(deliveryFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId: principal.tenantId,
+          endpointId: baseRow.endpointId,
+          eventType: "message.delivered",
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              OR: expect.any(Array),
+            }),
+            { failedAt: { not: null } },
+          ]),
+        }),
+        take: 26,
+      }),
+    );
+  });
+
+  it("redrives only the tenant failed delivery and resets retry state atomically", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: baseRow.id,
+      endpointId: baseRow.endpointId,
+      eventType: baseRow.eventType,
+      attemptCount: baseRow.attemptCount,
+      failedAt: baseRow.failedAt,
+      responseStatus: baseRow.responseStatus,
+    });
+
+    const result = await service.redrive(
+      principal,
+      baseRow.id,
+      { ipAddress: "203.0.113.10", userAgent: "test-agent" },
+    );
+
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: baseRow.id,
+        tenantId: principal.tenantId,
+        failedAt: { not: null },
+      },
+      data: {
+        attemptCount: 0,
+        nextAttemptAt: expect.any(Date),
+        processingLeaseUntil: null,
+        deliveredAt: null,
+        failedAt: null,
+        responseStatus: null,
+        lastError: null,
+      },
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: baseRow.id,
+        attemptCount: 0,
+        state: ClientWebhookDeliveryState.PENDING,
+      }),
+    );
+
+    const auditPayload = JSON.stringify(auditCreate.mock.calls[0]?.[0]);
+    expect(auditPayload).toContain("client_webhook.delivery_redriven");
+    expect(auditPayload).toContain(baseRow.endpointId);
+    expect(auditPayload).not.toContain("payload");
+    expect(auditPayload).not.toContain("ciphertext");
+  });
+
+  it("does not reveal whether another tenant owns a delivery", async () => {
+    deliveryFindFirst.mockResolvedValue(null);
+
+    await expect(
+      service.redrive(principal, baseRow.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(deliveryUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects redrive of a pending or delivered row", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: baseRow.id,
+      endpointId: baseRow.endpointId,
+      eventType: baseRow.eventType,
+      attemptCount: 1,
+      failedAt: null,
+      responseStatus: null,
+    });
+
+    await expect(
+      service.redrive(principal, baseRow.id),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(deliveryUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("fails safely if delivery state changes concurrently before reset", async () => {
+    deliveryFindFirst.mockResolvedValue({
+      id: baseRow.id,
+      endpointId: baseRow.endpointId,
+      eventType: baseRow.eventType,
+      attemptCount: baseRow.attemptCount,
+      failedAt: baseRow.failedAt,
+      responseStatus: baseRow.responseStatus,
+    });
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.redrive(principal, baseRow.id),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(deliveryFindFirstOrThrow).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+});
