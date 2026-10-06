@@ -106,11 +106,33 @@ function isPublicIpv6(address: string): boolean {
     return isPublicIpv4(mapped);
   }
 
-  if (address === "::" || address === "::1") return false;
+  if (address === "::" || address === "::1" || address.startsWith("::")) {
+    return false;
+  }
+  if (
+    address === "64:ff9b::"
+    || address.startsWith("64:ff9b::")
+    || address === "64:ff9b:1::"
+    || address.startsWith("64:ff9b:1:")
+  ) {
+    return false;
+  }
+  if (address === "100::" || address.startsWith("100::")) return false;
+  if (
+    address === "100:0:0:1::"
+    || address.startsWith("100:0:0:1:")
+  ) {
+    return false;
+  }
   if (address.startsWith("fc") || address.startsWith("fd")) return false;
-  if (/^fe[89ab]/u.test(address)) return false;
+  if (/^fe[89a-f]/u.test(address)) return false;
   if (address.startsWith("ff")) return false;
+  if (address === "2001::" || address.startsWith("2001:0:")) return false;
+  if (address === "2001:2::" || address.startsWith("2001:2:")) return false;
   if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
+  if (address === "2002::" || address.startsWith("2002:")) return false;
+  if (address === "3fff::" || address.startsWith("3fff:")) return false;
+  if (address === "5f00::" || address.startsWith("5f00:")) return false;
 
   return true;
 }
