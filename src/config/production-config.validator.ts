@@ -133,6 +133,32 @@ function validateNumberRange(
   }
 }
 
+function validateBase64Key(
+  config: EnvironmentConfig,
+  issues: ValidationIssue[],
+  name: string,
+  expectedBytes: number,
+): void {
+  const raw = requireText(config, issues, name);
+  if (!raw) {
+    return;
+  }
+
+  let decoded: Buffer;
+  try {
+    decoded = Buffer.from(raw, "base64");
+  } catch {
+    issue(issues, name, `must be a base64-encoded ${expectedBytes}-byte key`);
+    return;
+  }
+
+  const canonical = decoded.toString("base64").replace(/=+$/u, "");
+  const supplied = raw.replace(/=+$/u, "");
+  if (decoded.length !== expectedBytes || canonical !== supplied) {
+    issue(issues, name, `must be a base64-encoded ${expectedBytes}-byte key`);
+  }
+}
+
 function validateSecretRoots(config: EnvironmentConfig, issues: ValidationIssue[]): void {
   if (!configured(config, "SECRET_FILE_ROOTS")) {
     return;
@@ -174,6 +200,7 @@ function validateSharedProductionConfig(config: EnvironmentConfig, issues: Valid
   }
 
   validateSecretRoots(config, issues);
+  validateBase64Key(config, issues, "CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY", 32);
 }
 
 function validateFilesystemMedia(config: EnvironmentConfig, issues: ValidationIssue[]): void {
@@ -230,6 +257,17 @@ function validateMediaProductionConfig(config: EnvironmentConfig, issues: Valida
   }
 }
 
+function validateWorkerProductionConfigOnly(
+  config: EnvironmentConfig,
+  issues: ValidationIssue[],
+): void {
+  validateInteger(config, issues, "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS", 500, 60000);
+  validateInteger(config, issues, "CLIENT_WEBHOOK_PROCESSOR_INTERVAL_MS", 250, 60000);
+  validateInteger(config, issues, "CLIENT_WEBHOOK_PROCESSOR_BATCH_SIZE", 1, 500);
+  validateInteger(config, issues, "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS", 5000, 600000);
+  validateInteger(config, issues, "CLIENT_WEBHOOK_MAX_ATTEMPTS", 1, 50);
+}
+
 function validateApiProductionConfigOnly(config: EnvironmentConfig, issues: ValidationIssue[]): void {
   const apiKeySecret = requireText(config, issues, "API_KEY_HASH_SECRET", 32);
   if (apiKeySecret === UNSAFE_API_KEY_SECRET) {
@@ -255,6 +293,8 @@ export function validateProductionConfig(
   validateSharedProductionConfig(config, issues);
   if (profile === "api") {
     validateApiProductionConfigOnly(config, issues);
+  } else {
+    validateWorkerProductionConfigOnly(config, issues);
   }
 
   if (issues.length > 0) {
