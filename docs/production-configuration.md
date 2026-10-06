@@ -35,7 +35,8 @@ The production API additionally requires:
 - `META_WEBHOOK_VERIFY_TOKEN`: at least 16 characters;
 - `META_APP_SECRET`: at least 16 characters;
 - `METRICS_BEARER_TOKEN`: at least 32 characters;
-- `PORT`, when provided, between 1 and 65535.
+- `PORT`, when provided, between 1 and 65535;
+- `CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT`, when provided, as an integer from 1 through 100. The runtime default is 25. The bound counts active and inactive client-webhook subscriptions, and endpoint creation is serialized per tenant so concurrent create requests cannot race above the fanout cap.
 
 These checks prevent an API replica from starting successfully while tenant authentication, signed Meta webhooks, or the protected metrics endpoint would fail only on first use.
 
