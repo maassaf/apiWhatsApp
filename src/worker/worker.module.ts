@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
+import { ClientWebhookDeliveryModule } from "../client-webhooks/client-webhook-delivery.module.js";
 import { validateWorkerProductionConfig } from "../config/production-config.validator.js";
 import { MetaModule } from "../meta/meta.module.js";
 import { ObservabilityModule } from "../observability/observability.module.js";
@@ -12,6 +13,7 @@ import { OutboundWorkerService } from "./outbound-worker.service.js";
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateWorkerProductionConfig }),
+    ClientWebhookDeliveryModule,
     PrismaModule,
     ObservabilityModule,
     QueueModule,

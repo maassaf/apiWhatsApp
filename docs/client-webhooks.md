@@ -47,4 +47,35 @@ Delivery uses HMAC-SHA256 over:
 
 The signature format is `v1=<hex-digest>`. Receivers should validate both the signature and an acceptable timestamp freshness window before processing an event.
 
-Durable delivery, DNS pinning, retries and operator redrive are implemented in later slices under issue #106.
+## Delivery worker
+
+The worker claims durable deliveries with PostgreSQL `FOR UPDATE SKIP LOCKED` leases so multiple worker replicas can process concurrently without intentionally claiming the same row.
+
+Each POST includes:
+
+```text
+Content-Type: application/json
+User-Agent: apiWhatsApp/<version>
+X-ApiWhatsApp-Webhook-Id: <delivery UUID>
+X-ApiWhatsApp-Webhook-Event: <event type>
+X-ApiWhatsApp-Webhook-Timestamp: <unix seconds>
+X-ApiWhatsApp-Webhook-Signature: v1=<hex HMAC-SHA256>
+```
+
+The signature is computed over the exact body sent on the wire:
+
+```text
+<timestamp>.<raw-json-body>
+```
+
+Delivery policy:
+
+- any 2xx response marks the delivery successful;
+- HTTP 408, 425, 429 and 5xx are retried;
+- DNS/network failures marked retryable by the pinned HTTP transport are retried;
+- redirects, other 4xx responses, blocked/private destinations and inactive/missing endpoints fail terminally;
+- retries use bounded exponential backoff with deterministic jitter;
+- the configured processing lease must be longer than the HTTP timeout so a second replica cannot reclaim a still-active request;
+- exhausted attempts become terminal failures and remain persisted for later operator inspection/redrive.
+
+Operator inspection/redrive remains a separate slice under issue #106.
