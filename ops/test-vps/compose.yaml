@@ -86,8 +86,8 @@ services:
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-4310}:3000"
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
       rabbitmq:
@@ -116,8 +116,8 @@ services:
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-apiwhatsapp}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
       rabbitmq:
