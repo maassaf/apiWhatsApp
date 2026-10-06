@@ -16,9 +16,18 @@ describe("MessageDispatcherService", () => {
   const resolveSender = jest.fn();
   const waitForOutboundSlot = jest.fn();
   const recordSpan = jest.fn();
+  const fanoutEnqueue = jest.fn();
+  const transaction = jest.fn();
   const trace = new TraceContextService();
 
+  const transactionClient = {
+    message: {
+      update: messageUpdate,
+    },
+  };
+
   const prisma = {
+    $transaction: transaction,
     message: {
       updateMany: messageUpdateMany,
       findUnique: messageFindUnique,
@@ -48,10 +57,16 @@ describe("MessageDispatcherService", () => {
     rateLimiter,
     trace,
     { recordSpan } as never,
+    { enqueue: fanoutEnqueue } as never,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    transaction.mockImplementation(
+      async (callback: (client: typeof transactionClient) => Promise<unknown>) =>
+        callback(transactionClient),
+    );
+    fanoutEnqueue.mockResolvedValue(1);
     statusEventCreate.mockResolvedValue({});
     messageUpdate.mockResolvedValue({});
     waitForOutboundSlot.mockResolvedValue(undefined);
@@ -128,6 +143,21 @@ describe("MessageDispatcherService", () => {
         processingLeaseUntil: null,
       }),
     });
+    expect(fanoutEnqueue).toHaveBeenCalledWith(
+      transactionClient,
+      expect.objectContaining({
+        tenantId: message.tenantId,
+        eventType: "message.submitted",
+        sourceEventKey: "wamid.test-claimed",
+        data: expect.objectContaining({
+          messageId: message.id,
+          providerMessageId: "wamid.test-claimed",
+          senderId: message.senderId,
+          type: message.type,
+          trafficClass: message.trafficClass,
+        }),
+      }),
+    );
   });
 
   it("creates PostgreSQL, Redis, and Meta client child spans inside an active worker trace", async () => {
@@ -294,6 +324,15 @@ describe("MessageDispatcherService", () => {
       providerMessageId: null,
       processingLeaseUntil: new Date(Date.now() + 30000),
     });
+    messageUpdate.mockResolvedValue({
+      id: "0b572713-6bda-4c85-9918-5ebf497f23bc",
+      tenantId: "123e4567-e89b-12d3-a456-426614174000",
+      senderId: "ac91b20f-a54f-4a74-8c87-c09e8a5a3ba5",
+      conversationId: null,
+      providerMessageId: null,
+      type: MessageType.TEXT,
+      trafficClass: MessageTrafficClass.MARKETING,
+    });
 
     const result = await service.dispatch({
       messageId: "0b572713-6bda-4c85-9918-5ebf497f23bc",
@@ -308,10 +347,27 @@ describe("MessageDispatcherService", () => {
         status: MessageStatus.FAILED,
         errorCode: "QUEUE_TRAFFIC_CLASS_MISMATCH",
       }),
+      select: expect.objectContaining({
+        id: true,
+        tenantId: true,
+        trafficClass: true,
+      }),
     });
     expect(resolveSender).not.toHaveBeenCalled();
     expect(waitForOutboundSlot).not.toHaveBeenCalled();
     expect(metaSendMessage).not.toHaveBeenCalled();
+    expect(fanoutEnqueue).toHaveBeenCalledWith(
+      transactionClient,
+      expect.objectContaining({
+        eventType: "message.failed",
+        sourceEventKey:
+          "message:0b572713-6bda-4c85-9918-5ebf497f23bc:local-failed",
+        data: expect.objectContaining({
+          messageId: "0b572713-6bda-4c85-9918-5ebf497f23bc",
+          errorCode: "QUEUE_TRAFFIC_CLASS_MISMATCH",
+        }),
+      }),
+    );
   });
 
   function claimedMessage() {
