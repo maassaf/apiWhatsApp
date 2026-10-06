@@ -126,16 +126,35 @@ describe("production configuration validator", () => {
     expect(message).not.toContain("not-a-valid-secret-value");
   });
 
-  it("validates the optional tenant client-webhook endpoint cap on the API profile", () => {
-    const invalid = apiProductionConfig();
-    invalid.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "101";
-
-    expect(errorMessage(() => validateApiProductionConfig(invalid))).toContain(
+  it("validates active and total tenant client-webhook endpoint caps on the API profile", () => {
+    const invalidActive = apiProductionConfig();
+    invalidActive.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "101";
+    expect(
+      errorMessage(() => validateApiProductionConfig(invalidActive)),
+    ).toContain(
       "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT: must be an integer between 1 and 100",
     );
 
+    const invalidTotal = apiProductionConfig();
+    invalidTotal.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "1001";
+    expect(
+      errorMessage(() => validateApiProductionConfig(invalidTotal)),
+    ).toContain(
+      "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT: must be an integer between 1 and 1000",
+    );
+
+    const invalidRelationship = apiProductionConfig();
+    invalidRelationship.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "50";
+    invalidRelationship.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "25";
+    expect(
+      errorMessage(() => validateApiProductionConfig(invalidRelationship)),
+    ).toContain(
+      "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT: must not exceed CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT",
+    );
+
     const valid = apiProductionConfig();
-    valid.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "50";
+    valid.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "25";
+    valid.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "100";
     expect(validateApiProductionConfig(valid)).toBe(valid);
   });
 
