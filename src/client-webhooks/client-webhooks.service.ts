@@ -165,7 +165,11 @@ export class ClientWebhooksService {
           `);
           const activeEndpointCount =
             await transaction.clientWebhookEndpoint.count({
-              where: { tenantId: actor.tenantId, active: true },
+              where: {
+                tenantId: actor.tenantId,
+                active: true,
+                id: { not: id },
+              },
             });
           if (activeEndpointCount >= maxEndpoints) {
             throw new ConflictException(
