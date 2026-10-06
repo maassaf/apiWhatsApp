@@ -10,16 +10,20 @@ import { signClientWebhook } from "../src/client-webhooks/client-webhook-signatu
 describe("ClientWebhookDeliveryProcessorService", () => {
   const queryRaw = jest.fn();
   const endpointFindUnique = jest.fn();
-  const deliveryUpdate = jest.fn();
+  const deliveryUpdateMany = jest.fn();
   const attemptCreate = jest.fn();
+  const attemptCreateMany = jest.fn();
   const transaction = jest.fn();
   const decrypt = jest.fn();
   const httpPost = jest.fn();
   const configGet = jest.fn();
 
   const transactionClient = {
-    clientWebhookDelivery: { update: deliveryUpdate },
-    clientWebhookDeliveryAttempt: { create: attemptCreate },
+    clientWebhookDelivery: { updateMany: deliveryUpdateMany },
+    clientWebhookDeliveryAttempt: {
+      create: attemptCreate,
+      createMany: attemptCreateMany,
+    },
   };
 
   const prisma = {
@@ -88,12 +92,13 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       ) => callback(transactionClient),
     );
     attemptCreate.mockResolvedValue({});
+    attemptCreateMany.mockResolvedValue({ count: 1 });
     configGet.mockReturnValue(undefined);
     queryRaw.mockResolvedValue([]);
     endpointFindUnique.mockResolvedValue(endpoint);
     decrypt.mockReturnValue("signing-secret");
     httpPost.mockResolvedValue(204);
-    deliveryUpdate.mockResolvedValue({});
+    deliveryUpdateMany.mockResolvedValue({ count: 1 });
   });
 
   it("claims pending deliveries with a lease and SKIP LOCKED semantics", async () => {
@@ -155,8 +160,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       ),
     );
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         deliveredAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -181,13 +193,60 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     });
   });
 
+  it("records a real HTTP attempt as SUPERSEDED when lease ownership changed before persistence", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await privateService.processDelivery(delivery);
+
+    expect(httpPost).toHaveBeenCalledTimes(1);
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId: delivery.tenantId,
+          endpointId: delivery.endpointId,
+          deliveryId: delivery.id,
+          redriveSequence: delivery.redriveCount,
+          attemptNumber: delivery.attemptCount,
+          outcome: "SUPERSEDED",
+          responseStatus: 204,
+          errorSummary:
+            "Lease ownership changed before outcome persistence",
+          startedAt: expect.any(Date),
+          completedAt: expect.any(Date),
+          durationMs: expect.any(Number),
+        }),
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("does not invent attempt evidence when processDelivery receives no claimed lease", async () => {
+    await privateService.processDelivery({
+      ...delivery,
+      processingLeaseUntil: null,
+    });
+
+    expect(httpPost).toHaveBeenCalledTimes(1);
+    expect(deliveryUpdateMany).not.toHaveBeenCalled();
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).not.toHaveBeenCalled();
+  });
+
   it("retries 429 responses with deterministic bounded backoff", async () => {
     httpPost.mockResolvedValue(429);
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         nextAttemptAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -221,8 +280,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -248,8 +314,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     expect(decrypt).not.toHaveBeenCalled();
     expect(httpPost).not.toHaveBeenCalled();
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -266,8 +339,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         nextAttemptAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -283,8 +363,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -328,8 +415,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       attemptCount: 8,
     });
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: 8,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
