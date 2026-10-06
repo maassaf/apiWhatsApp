@@ -92,6 +92,10 @@ describe("isolated VPS test scaffold", () => {
     expect(preflight).toContain("TEST_VPS_MIN_FREE_DISK_MB");
     expect(preflight).toContain("TEST_VPS_MIN_AVAILABLE_MEMORY_MB");
     expect(preflight).toContain("Host TCP port $port is already in use");
+    expect(preflight).toContain("Configured host ports must be between 1 and 65535");
+    expect(preflight).toContain("TEST_VPS_ALLOW_NON_LOOPBACK_BIND");
+    expect(preflight).toContain("API_BIND_ADDRESS must remain 127.0.0.1");
+    expect(env).toContain("TEST_VPS_ALLOW_NON_LOOPBACK_BIND=false");
     expect(compose).toContain("mem_limit:");
     expect(compose).toContain('cpus: "');
     expect(env).toContain("API_MEMORY_LIMIT=1g");
