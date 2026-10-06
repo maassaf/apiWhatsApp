@@ -98,6 +98,40 @@ describe("isolated VPS test scaffold", () => {
     expect(env).toContain("WORKER_MEMORY_LIMIT=1g");
   });
 
+  it("rechecks exact HEAD and a clean source tree after candidate verification", () => {
+    const deploy = read("deploy.sh");
+    const verify = read("verify-candidate.sh");
+
+    expect(verify).toContain('final_revision="$(git rev-parse HEAD)"');
+    expect(verify).toContain(
+      '[[ "$final_revision" == "$APP_REVISION" ]] || fail "Repository HEAD changed during candidate verification"',
+    );
+    expect(verify).toContain(
+      '[[ -z "$(git status --porcelain)" ]] || fail "Repository became dirty during candidate verification"',
+    );
+
+    expect(deploy).toContain(
+      'post_verify_revision="$(git rev-parse HEAD)"',
+    );
+    expect(deploy).toContain(
+      '[[ "$post_verify_revision" == "$APP_REVISION" ]] || fail "Repository HEAD changed after candidate verification"',
+    );
+    expect(deploy).toContain(
+      '[[ -z "$(git status --porcelain)" ]] || fail "Repository became dirty after candidate verification"',
+    );
+
+    const verifyRun = deploy.indexOf('"$SCRIPT_DIR/verify-candidate.sh"');
+    const finalCleanCheck = deploy.indexOf(
+      'Repository became dirty after candidate verification',
+    );
+    const persistentBuild = deploy.indexOf(
+      '"${compose[@]}" build --pull migrate',
+    );
+    expect(verifyRun).toBeGreaterThan(0);
+    expect(finalCleanCheck).toBeGreaterThan(verifyRun);
+    expect(persistentBuild).toBeGreaterThan(finalCleanCheck);
+  });
+
   it("runs candidate gates in an ephemeral no-host-port verifier before deployment", () => {
     const verify = read("verify-candidate.sh");
     const compose = read("compose.verify.yaml");
