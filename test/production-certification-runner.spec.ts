@@ -105,6 +105,7 @@ function certificationServer(
     outboxPending?: number;
     clientWebhookPending?: number;
     clientWebhookFailed?: number;
+    omitClientWebhooks?: boolean;
   } = {},
 ): ReturnType<typeof createServer> {
   return createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -147,26 +148,30 @@ function certificationServer(
           withErrors: 0,
           oldestPendingAgeSeconds: pending > 0 ? 5 : null,
         },
-        clientWebhooks: {
-          endpointsTotal: 1,
-          activeEndpoints: 1,
-          deliveriesTotal: 10,
-          pending: options.clientWebhookPending ?? 0,
-          due: options.clientWebhookPending ?? 0,
-          leased: 0,
-          delivered: 10,
-          failed: options.clientWebhookFailed ?? 0,
-          withErrors: options.clientWebhookFailed ?? 0,
-          oldestPendingAgeSeconds:
-            (options.clientWebhookPending ?? 0) > 0 ? 5 : null,
-          lastDeliveredAt: new Date().toISOString(),
-          lastFailedAt:
-            (options.clientWebhookFailed ?? 0) > 0
-              ? new Date().toISOString()
-              : null,
-          endpointsWithFailures24h:
-            (options.clientWebhookFailed ?? 0) > 0 ? 1 : 0,
-        },
+        ...(options.omitClientWebhooks
+          ? {}
+          : {
+              clientWebhooks: {
+                endpointsTotal: 1,
+                activeEndpoints: 1,
+                deliveriesTotal: 10,
+                pending: options.clientWebhookPending ?? 0,
+                due: options.clientWebhookPending ?? 0,
+                leased: 0,
+                delivered: 10,
+                failed: options.clientWebhookFailed ?? 0,
+                withErrors: options.clientWebhookFailed ?? 0,
+                oldestPendingAgeSeconds:
+                  (options.clientWebhookPending ?? 0) > 0 ? 5 : null,
+                lastDeliveredAt: new Date().toISOString(),
+                lastFailedAt:
+                  (options.clientWebhookFailed ?? 0) > 0
+                    ? new Date().toISOString()
+                    : null,
+                endpointsWithFailures24h:
+                  (options.clientWebhookFailed ?? 0) > 0 ? 1 : 0,
+              },
+            }),
         inboxResponseSla: {
           waitingForResponse: 0,
           overdueUnescalated: 0,
@@ -227,6 +232,22 @@ describe("production certification runner", () => {
 
       expect(result.code).toBe(1);
       expect(report.gates?.version).toBe(false);
+      expect(report.passed).toBe(false);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("fails certification when client-webhook operations evidence is missing", async () => {
+    const apiKey = "missing-client-webhook-evidence-key";
+    const server = certificationServer(apiKey, { omitClientWebhooks: true });
+    const port = await listen(server);
+    try {
+      const result = await runRunner(baseEnv(port, apiKey));
+      const report = reportFrom(result.stdout);
+
+      expect(result.code).toBe(1);
+      expect(report.gates?.clientWebhookEvidence).toBe(false);
       expect(report.passed).toBe(false);
     } finally {
       await closeServer(server);
