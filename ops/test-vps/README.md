@@ -35,9 +35,11 @@ Use `--force` only when you intentionally want to replace an existing test secre
 
 The generated Meta app secret and verify token are synthetic bootstrap values. They make production configuration fail-closed checks meaningful, but **do not certify real Meta/WhatsApp traffic**. Replace provider credentials later when a real provider integration test is explicitly required.
 
-## Deploy or update the exact checked-out revision
+## Verify, then deploy the exact checked-out revision
 
-The repository must be clean. The script records and verifies the exact 40-character Git revision.
+The repository must be clean. The deployment path records and verifies the exact 40-character Git revision.
+
+Before any persistent test dependency/API/worker startup, `deploy.sh` runs `verify-candidate.sh`. The verifier uses a separate ephemeral Compose project with no host ports and no persistent volumes. It reproduces the CI build/lint/unit gates, runtime and full dependency-security policies, fresh-database migrations, real integration/load smoke tests, and production-image identity/fail-closed bootstrap checks. The ephemeral verification project is removed on success or failure.
 
 ```bash
 ./ops/test-vps/deploy.sh
@@ -48,14 +50,16 @@ Sequence:
 1. validate local prerequisites and secret file;
 2. run the host preflight (disk, available memory, Docker status and initial port collisions);
 3. derive immutable source revision and package version;
-4. validate Compose rendering;
-5. build the migration image and production runtime image;
-6. start PostgreSQL, Redis and RabbitMQ;
-7. apply `prisma migrate deploy`;
-8. start API and worker;
-9. require liveness with the exact revision;
-10. require dependency readiness;
-11. record deployed revision/version under ignored `ops/test-vps/state/`.
+4. run the ephemeral exact-SHA candidate verifier;
+5. require build, lint, unit, runtime-security, dependency-security, integration and production-image smoke gates to pass;
+6. validate persistent-test Compose rendering;
+7. build the migration image (the runtime image is reused from the successful verifier);
+8. start isolated PostgreSQL, Redis and RabbitMQ;
+9. apply `prisma migrate deploy`;
+10. start API and worker;
+11. require liveness with the exact revision;
+12. require dependency readiness;
+13. record deployed revision/version under ignored `ops/test-vps/state/`.
 
 The API remains loopback-only by default. Put TLS/reverse proxy in front of it later rather than exposing port 3000 or the database directly.
 
@@ -105,8 +109,9 @@ This scaffold is not permission to deploy an arbitrary red commit. Use it only a
 
 - consistent ordered migrations;
 - production bootstrap validation passing;
-- real CI build/unit/security/integration steps executing and sufficiently green for test deployment;
 - transport hardenings integrated;
+- normally, real GitHub CI build/unit/security/integration steps executing and sufficiently green for test deployment;
+- if GitHub Hosted Actions is demonstrably failing before runner assignment (zero executed steps and no job logs), the exact-SHA VPS verifier must pass every replicated gate before a **test-only** deployment. This exception never authorizes merge, release or production promotion; GitHub CI must still become genuinely green for those transitions;
 - an exact candidate SHA selected.
 
 After deployment, use `/api/health/live`, `/api/health/ready`, tenant operations, and the production-readiness certification workflow before treating the environment as validated.
