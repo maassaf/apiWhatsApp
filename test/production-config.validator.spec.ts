@@ -128,14 +128,14 @@ describe("production configuration validator", () => {
 
   it("validates the optional tenant client-webhook endpoint cap on the API profile", () => {
     const invalid = apiProductionConfig();
-    invalid.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "101";
+    invalid.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "101";
 
     expect(errorMessage(() => validateApiProductionConfig(invalid))).toContain(
-      "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT: must be an integer between 1 and 100",
+      "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT: must be an integer between 1 and 100",
     );
 
     const valid = apiProductionConfig();
-    valid.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "50";
+    valid.CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT = "50";
     expect(validateApiProductionConfig(valid)).toBe(valid);
   });
 
