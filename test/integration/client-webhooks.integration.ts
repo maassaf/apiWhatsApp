@@ -621,6 +621,86 @@ describe("client webhook end-to-end certification", () => {
     expect(auditJson).not.toContain(signingSecret);
   });
 
+  it("preserves pre-ledger terminal failure evidence without requiring an attempt backfill", async () => {
+    const legacyEndpoint = await request(app.getHttpServer())
+      .post("/api/v1/client-webhooks")
+      .set("X-API-Key", apiKey)
+      .send({
+        name: `legacy-failure-${Date.now()}`,
+        url: "http://127.0.0.1:65533/legacy-webhook",
+        events: [ClientWebhookEventType.MESSAGE_SUBMITTED],
+      })
+      .expect(201);
+    const legacyEndpointId = legacyEndpoint.body.id as string;
+    const failedAt = new Date();
+
+    try {
+      const legacyDelivery = await prisma.clientWebhookDelivery.create({
+        data: {
+          tenantId,
+          endpointId: legacyEndpointId,
+          eventType: ClientWebhookEventType.MESSAGE_SUBMITTED,
+          sourceEventKey: `legacy-failure-${Date.now()}`,
+          payload: {
+            id: "legacy-failure",
+            type: ClientWebhookEventType.MESSAGE_SUBMITTED,
+            createdAt: failedAt.toISOString(),
+            data: { certification: "pre-ledger-failure" },
+          },
+          attemptCount: 1,
+          failedAt,
+          responseStatus: 400,
+          lastError: "Legacy terminal failure",
+        },
+      });
+
+      expect(
+        await prisma.clientWebhookDeliveryAttempt.count({
+          where: { deliveryId: legacyDelivery.id },
+        }),
+      ).toBe(0);
+
+      const health = await request(app.getHttpServer())
+        .get(`/api/v1/client-webhooks/${legacyEndpointId}/health`)
+        .set("X-API-Key", apiKey)
+        .expect(200);
+
+      expect(health.body).toEqual(
+        expect.objectContaining({
+          endpointId: legacyEndpointId,
+          status: "DEGRADED",
+          failed: 1,
+          failed24h: 1,
+          lastFailedAt: expect.any(String),
+        }),
+      );
+      expect(
+        Math.abs(Date.parse(health.body.lastFailedAt as string) - failedAt.getTime()),
+      ).toBeLessThan(2000);
+
+      const attempts = await request(app.getHttpServer())
+        .get(`/api/v1/client-webhook-deliveries/${legacyDelivery.id}/attempts`)
+        .set("X-API-Key", apiKey)
+        .expect(200);
+      expect(attempts.body.items).toEqual([]);
+
+      const operations = await request(app.getHttpServer())
+        .get("/api/v1/operations/snapshot")
+        .set("X-API-Key", apiKey)
+        .expect(200);
+      expect(
+        operations.body.clientWebhooks.endpointsWithFailures24h,
+      ).toBeGreaterThanOrEqual(1);
+      expect(operations.body.clientWebhooks.lastFailedAt).toEqual(
+        expect.any(String),
+      );
+    } finally {
+      await prisma.clientWebhookEndpoint.delete({
+        where: { id: legacyEndpointId },
+      });
+    }
+  });
+
   it("keeps pre-rotation deliveries on their captured secret and uses the new secret afterward", async () => {
     receiverStatus = 204;
     const beforeRotation = await prisma.clientWebhookEndpoint.findUniqueOrThrow({
