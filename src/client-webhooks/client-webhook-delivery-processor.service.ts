@@ -305,11 +305,15 @@ export class ClientWebhookDeliveryProcessorService
       });
 
       if (updated.count !== 1) {
-        const current = await transaction.clientWebhookDelivery.findUnique({
-          where: { id: delivery.id },
-          select: { id: true },
-        });
-        if (!current) {
+        const current = await transaction.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`
+            SELECT "id"
+            FROM "ClientWebhookDelivery"
+            WHERE "id" = ${delivery.id}::uuid
+            FOR KEY SHARE
+          `,
+        );
+        if (current.length === 0) {
           return false;
         }
 
