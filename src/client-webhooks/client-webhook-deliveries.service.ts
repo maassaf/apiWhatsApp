@@ -171,6 +171,7 @@ export class ClientWebhookDeliveriesService {
           redriveCount: true,
           failedAt: true,
           responseStatus: true,
+          lastError: true,
         },
       });
 
