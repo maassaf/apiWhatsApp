@@ -94,6 +94,18 @@ describe("ClientWebhookHttpService", () => {
     );
   });
 
+  it("fails closed on canonical IPv4-mapped loopback targets outside test mode", async () => {
+    process.env.NODE_ENV = "production";
+
+    await expect(
+      service.post("https://[::ffff:127.0.0.1]/events", "{}", {}),
+    ).rejects.toEqual(
+      expect.objectContaining<ClientWebhookHttpError>({
+        retryable: false,
+      }),
+    );
+  });
+
   it("rejects an unsafe timeout configuration before opening a request", async () => {
     get.mockImplementation((name: string) =>
       name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "100" : undefined,
