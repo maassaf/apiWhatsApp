@@ -11,6 +11,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const queryRaw = jest.fn();
   const endpointFindUnique = jest.fn();
   const deliveryUpdate = jest.fn();
+  const retiredSecretFindUnique = jest.fn();
   const decrypt = jest.fn();
   const httpPost = jest.fn();
   const configGet = jest.fn();
@@ -18,6 +19,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
   const prisma = {
     $queryRaw: queryRaw,
     clientWebhookEndpoint: { findUnique: endpointFindUnique },
+    clientWebhookSigningSecret: { findUnique: retiredSecretFindUnique },
     clientWebhookDelivery: { update: deliveryUpdate },
   };
   const secrets = { decrypt };
@@ -51,6 +53,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
         messageId: "44444444-4444-4444-8444-444444444444",
       },
     },
+    signingSecretVersion: 1,
     attemptCount: 1,
     nextAttemptAt: new Date("2026-10-06T00:00:00.000Z"),
     processingLeaseUntil: new Date("2026-10-06T00:00:30.000Z"),
@@ -67,6 +70,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     tenantId: delivery.tenantId,
     url: "https://hooks.example.com/whatsapp",
     active: true,
+    secretVersion: 1,
     secretCiphertext: "ciphertext",
     secretIv: "iv",
     secretTag: "tag",
@@ -77,6 +81,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     configGet.mockReturnValue(undefined);
     queryRaw.mockResolvedValue([]);
     endpointFindUnique.mockResolvedValue(endpoint);
+    retiredSecretFindUnique.mockResolvedValue(null);
     decrypt.mockReturnValue("signing-secret");
     httpPost.mockResolvedValue(204);
     deliveryUpdate.mockResolvedValue({});
@@ -150,6 +155,95 @@ describe("ClientWebhookDeliveryProcessorService", () => {
         lastError: null,
       },
     });
+  });
+
+  it("uses the retired encrypted generation captured by an older durable delivery", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+      secretCiphertext: "current-ciphertext",
+      secretIv: "current-iv",
+      secretTag: "current-tag",
+    });
+    retiredSecretFindUnique.mockResolvedValue({
+      tenantId: delivery.tenantId,
+      secretCiphertext: "retired-ciphertext",
+      secretIv: "retired-iv",
+      secretTag: "retired-tag",
+    });
+    decrypt.mockReturnValue("retired-signing-secret");
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 1,
+    });
+
+    expect(retiredSecretFindUnique).toHaveBeenCalledWith({
+      where: {
+        endpointId_version: {
+          endpointId: delivery.endpointId,
+          version: 1,
+        },
+      },
+      select: {
+        tenantId: true,
+        secretCiphertext: true,
+        secretIv: true,
+        secretTag: true,
+      },
+    });
+    expect(decrypt).toHaveBeenCalledWith({
+      secretCiphertext: "retired-ciphertext",
+      secretIv: "retired-iv",
+      secretTag: "retired-tag",
+    });
+    expect(httpPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed before network access when the captured secret generation is unavailable", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 3,
+    });
+    retiredSecretFindUnique.mockResolvedValue(null);
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 2,
+    });
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(deliveryUpdate).toHaveBeenCalledWith({
+      where: { id: delivery.id },
+      data: expect.objectContaining({
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        lastError:
+          "Client webhook signing-secret generation is unavailable",
+      }),
+    });
+  });
+
+  it("rejects a retired generation row from another tenant", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+    });
+    retiredSecretFindUnique.mockResolvedValue({
+      tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      secretCiphertext: "other-tenant-ciphertext",
+      secretIv: "other-tenant-iv",
+      secretTag: "other-tenant-tag",
+    });
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 1,
+    });
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
   });
 
   it("retries 429 responses with deterministic bounded backoff", async () => {
