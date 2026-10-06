@@ -220,7 +220,7 @@ export class ClientWebhookDeliveryProcessorService
   ): Promise<void> {
     const delayMs = this.retryDelayMs(delivery.id, delivery.attemptCount);
 
-    await this.persistOutcome(
+    const persisted = await this.persistOutcome(
       delivery,
       attemptStartedAt,
       ClientWebhookDeliveryAttemptOutcome.RETRY_SCHEDULED,
@@ -233,6 +233,9 @@ export class ClientWebhookDeliveryProcessorService
       message,
       responseStatus,
     );
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} scheduled retry in ${delayMs}ms`,
@@ -245,7 +248,7 @@ export class ClientWebhookDeliveryProcessorService
     message: string,
     responseStatus?: number,
   ): Promise<void> {
-    await this.persistOutcome(
+    const persisted = await this.persistOutcome(
       delivery,
       attemptStartedAt,
       ClientWebhookDeliveryAttemptOutcome.FAILED_TERMINAL,
@@ -258,6 +261,9 @@ export class ClientWebhookDeliveryProcessorService
       message,
       responseStatus,
     );
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} failed terminally after attempt=${delivery.attemptCount}`,
@@ -268,21 +274,56 @@ export class ClientWebhookDeliveryProcessorService
     delivery: ClientWebhookDelivery,
     attemptStartedAt: Date,
     outcome: ClientWebhookDeliveryAttemptOutcome,
-    deliveryData: Prisma.ClientWebhookDeliveryUpdateInput,
+    deliveryData: Prisma.ClientWebhookDeliveryUpdateManyMutationInput,
     errorSummary?: string,
     responseStatus?: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const completedAt = new Date();
     const durationMs = Math.max(
       0,
       completedAt.getTime() - attemptStartedAt.getTime(),
     );
 
-    await this.prisma.$transaction(async (transaction) => {
-      await transaction.clientWebhookDelivery.update({
-        where: { id: delivery.id },
+    if (!delivery.processingLeaseUntil) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} has no active lease; ignoring stale outcome`,
+      );
+      return false;
+    }
+
+    const persisted = await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.clientWebhookDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          deliveredAt: null,
+          failedAt: null,
+          attemptCount: delivery.attemptCount,
+          redriveCount: delivery.redriveCount,
+          processingLeaseUntil: delivery.processingLeaseUntil,
+        },
         data: deliveryData,
       });
+
+      if (updated.count !== 1) {
+        await transaction.clientWebhookDeliveryAttempt.createMany({
+          data: [{
+            tenantId: delivery.tenantId,
+            endpointId: delivery.endpointId,
+            deliveryId: delivery.id,
+            redriveSequence: delivery.redriveCount,
+            attemptNumber: delivery.attemptCount,
+            outcome: ClientWebhookDeliveryAttemptOutcome.SUPERSEDED,
+            startedAt: attemptStartedAt,
+            completedAt,
+            durationMs,
+            responseStatus,
+            errorSummary:
+              "Lease ownership changed before outcome persistence",
+          }],
+          skipDuplicates: true,
+        });
+        return false;
+      }
 
       await transaction.clientWebhookDeliveryAttempt.create({
         data: {
@@ -301,7 +342,15 @@ export class ClientWebhookDeliveryProcessorService
             : null,
         },
       });
+      return true;
     });
+
+    if (!persisted) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} redrive=${delivery.redriveCount} was superseded before persistence`,
+      );
+    }
+    return persisted;
   }
 
   private async claimDeliveries(
