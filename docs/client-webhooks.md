@@ -37,6 +37,20 @@ The initial contract reserves these event families:
 
 A subscription must select at least one supported event.
 
+Every delivered event uses an explicit schema version:
+
+```json
+{
+  "version": 1,
+  "id": "stable source event key",
+  "type": "message.delivered",
+  "createdAt": "2026-10-06T00:15:00.000Z",
+  "data": {}
+}
+```
+
+Receivers should branch on `version` before interpreting `data`. A future incompatible payload revision will use a different envelope version. This value is independent from the `v1=` prefix used by the HMAC signature format.
+
 ## Signing contract
 
 Delivery uses HMAC-SHA256 over:
