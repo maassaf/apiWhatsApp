@@ -158,6 +158,61 @@ describe("ClientWebhookHttpService", () => {
     }
   });
 
+  it("enforces an absolute HTTP deadline even while the peer keeps the socket active", async () => {
+    let keepAlive: NodeJS.Timeout | undefined;
+    const server = createServer((_request, response) => {
+      keepAlive = setInterval(() => {
+        if (!response.destroyed) {
+          response.writeContinue();
+        }
+      }, 5);
+      keepAlive.unref();
+      response.once("close", () => {
+        if (keepAlive) {
+          clearInterval(keepAlive);
+        }
+      });
+    });
+
+    const port = await listen(server);
+    const internal = service as unknown as {
+      requestPinned(
+        url: URL,
+        originalHostname: string,
+        address: string,
+        body: string,
+        headers: Record<string, string>,
+        timeoutMs: number,
+      ): Promise<number>;
+    };
+
+    const startedAt = Date.now();
+    try {
+      await expect(
+        internal.requestPinned(
+          new URL(`http://127.0.0.1:${port}/events`),
+          "127.0.0.1",
+          "127.0.0.1",
+          "{}",
+          { "Content-Type": "application/json" },
+          40,
+        ),
+      ).rejects.toEqual(
+        expect.objectContaining<ClientWebhookHttpError>({
+          message: "Client webhook request timed out",
+          retryable: true,
+        }),
+      );
+
+      expect(Date.now() - startedAt).toBeLessThan(250);
+    } finally {
+      if (keepAlive) {
+        clearInterval(keepAlive);
+      }
+      await close(server);
+    }
+  });
+
   it("rejects an unsafe timeout configuration before opening a request", async () => {
     get.mockImplementation((name: string) =>
       name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "100" : undefined,
