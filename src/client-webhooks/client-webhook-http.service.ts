@@ -170,7 +170,7 @@ export class ClientWebhookHttpService {
         },
       );
 
-      absoluteTimer = setTimeout(() => {
+      const absoluteTimer = setTimeout(() => {
         request.destroy(
           new ClientWebhookHttpError(
             "Client webhook request timed out",
