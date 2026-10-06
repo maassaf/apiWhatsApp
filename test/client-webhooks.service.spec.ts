@@ -150,7 +150,7 @@ describe("ClientWebhooksService", () => {
 
   it("serializes endpoint creation and rejects the tenant at the configured cap", async () => {
     configGet.mockImplementation((name: string) =>
-      name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT" ? "25" : undefined,
+      name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT" ? "25" : undefined,
     );
     endpointCount.mockResolvedValue(25);
 
@@ -163,7 +163,7 @@ describe("ClientWebhooksService", () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(endpointCount).toHaveBeenCalledWith({
-      where: { tenantId: principal.tenantId },
+      where: { tenantId: principal.tenantId, active: true },
     });
     expect(
       queryRaw.mock.invocationCallOrder[0],
@@ -171,9 +171,37 @@ describe("ClientWebhooksService", () => {
     expect(endpointCreate).not.toHaveBeenCalled();
   });
 
+  it("serializes reactivation and rejects it when the active endpoint cap is already full", async () => {
+    configGet.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT"
+        ? "25"
+        : undefined,
+    );
+    endpointFindFirst.mockResolvedValue({
+      ...endpoint,
+      active: false,
+    });
+    endpointCount.mockResolvedValue(25);
+
+    await expect(
+      service.update(
+        principal,
+        endpoint.id,
+        { active: true },
+        {},
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(endpointCount).toHaveBeenCalledWith({
+      where: { tenantId: principal.tenantId, active: true },
+    });
+    expect(endpointUpdate).not.toHaveBeenCalled();
+  });
+
   it("fails closed on an invalid endpoint-cap configuration before persistence", async () => {
     configGet.mockImplementation((name: string) =>
-      name === "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT" ? "101" : undefined,
+      name === "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT" ? "101" : undefined,
     );
 
     await expect(
