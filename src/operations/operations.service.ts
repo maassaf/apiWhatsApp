@@ -230,18 +230,35 @@ export class OperationsService {
             )
           ))::int AS "oldestPendingAgeSeconds",
           MAX(d."deliveredAt") AS "lastDeliveredAt",
-          (
-            SELECT MAX(a."completedAt")
-            FROM "ClientWebhookDeliveryAttempt" AS a
-            WHERE a."tenantId" = ${tenantId}::uuid
-              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+          GREATEST(
+            MAX(d."failedAt"),
+            (
+              SELECT MAX(a."completedAt")
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."tenantId" = ${tenantId}::uuid
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+            )
           ) AS "lastFailedAt",
           (
-            SELECT COUNT(DISTINCT a."endpointId")::int
-            FROM "ClientWebhookDeliveryAttempt" AS a
-            WHERE a."tenantId" = ${tenantId}::uuid
-              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
-              AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+            SELECT COUNT(DISTINCT failure_evidence."endpointId")::int
+            FROM (
+              SELECT a."endpointId"
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."tenantId" = ${tenantId}::uuid
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+              UNION
+              SELECT legacy."endpointId"
+              FROM "ClientWebhookDelivery" AS legacy
+              WHERE legacy."tenantId" = ${tenantId}::uuid
+                AND legacy."failedAt" >= NOW() - INTERVAL '24 hours'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM "ClientWebhookDeliveryAttempt" AS existing
+                  WHERE existing."deliveryId" = legacy."id"
+                    AND existing."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                )
+            ) AS failure_evidence
           ) AS "endpointsWithFailures24h"
         FROM "ClientWebhookDelivery" AS d
         WHERE d."tenantId" = ${tenantId}::uuid
