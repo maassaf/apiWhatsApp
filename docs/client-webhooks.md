@@ -105,4 +105,6 @@ POST /api/v1/client-webhook-deliveries/{deliveryId}/redrive
 Required scope: client_webhooks:write
 ```
 
+For terminal failures that predate the immutable attempt ledger, redrive first materializes one deduplicated `FAILED_TERMINAL` evidence row from the persisted failure metadata inside the same transaction. This preserves historical health/operations evidence without requiring a bulk backfill.
+
 Redrive is accepted only for a tenant-owned terminally failed row. It atomically clears terminal/retry state, resets the attempt count, increments the durable redrive cycle, and makes the row immediately claimable again. Concurrent or stale redrive attempts fail with a conflict rather than silently widening state. The mutation is audited with endpoint/event/previous-attempt metadata only; raw payload and signing material are never copied into audit rows.
