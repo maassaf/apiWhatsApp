@@ -11,6 +11,7 @@ fail() {
   exit 1
 }
 
+command -v git >/dev/null 2>&1 || fail "git is required"
 command -v docker >/dev/null 2>&1 || fail "docker is required"
 command -v df >/dev/null 2>&1 || fail "df is required"
 command -v ss >/dev/null 2>&1 || fail "ss (iproute2) is required"
@@ -22,6 +23,11 @@ set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
+
+APP_REVISION="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+APP_VERSION="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" | head -n 1)"
+APP_SOURCE_URL="https://github.com/netctc/apiWhatsApp"
+export APP_REVISION APP_VERSION APP_SOURCE_URL
 
 min_disk_mb="${TEST_VPS_MIN_FREE_DISK_MB:-4096}"
 min_memory_mb="${TEST_VPS_MIN_AVAILABLE_MEMORY_MB:-2048}"
