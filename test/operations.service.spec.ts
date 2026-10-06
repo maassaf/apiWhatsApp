@@ -64,6 +64,23 @@ describe("OperationsService", () => {
       ])
       .mockResolvedValueOnce([
         {
+          endpointsTotal: 4,
+          activeEndpoints: 3,
+          deliveriesTotal: 20,
+          pending: 5,
+          due: 3,
+          leased: 2,
+          delivered: 12,
+          failed: 3,
+          withErrors: 4,
+          oldestPendingAgeSeconds: 90,
+          lastDeliveredAt: new Date("2026-10-06T01:00:00.000Z"),
+          lastFailedAt: new Date("2026-10-06T00:55:00.000Z"),
+          endpointsWithFailures24h: 2,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
           waitingForResponse: 5,
           overdueUnescalated: 2,
           escalatedUnresolved: 1,
@@ -91,7 +108,7 @@ describe("OperationsService", () => {
     expect(recipientGroupBy).toHaveBeenCalledWith(
       expect.objectContaining({ where: { campaign: { tenantId: TENANT_ID } } }),
     );
-    expect(queryRaw).toHaveBeenCalledTimes(3);
+    expect(queryRaw).toHaveBeenCalledTimes(4);
 
     expect(snapshot.messages.total).toBe(10);
     expect(snapshot.messages.byStatus.QUEUED).toBe(4);
@@ -117,6 +134,21 @@ describe("OperationsService", () => {
       retainedBinaries: 5,
       retainedBytes: 245760,
       expiringWithin24Hours: 3,
+    });
+    expect(snapshot.clientWebhooks).toEqual({
+      endpointsTotal: 4,
+      activeEndpoints: 3,
+      deliveriesTotal: 20,
+      pending: 5,
+      due: 3,
+      leased: 2,
+      delivered: 12,
+      failed: 3,
+      withErrors: 4,
+      oldestPendingAgeSeconds: 90,
+      lastDeliveredAt: "2026-10-06T01:00:00.000Z",
+      lastFailedAt: "2026-10-06T00:55:00.000Z",
+      endpointsWithFailures24h: 2,
     });
     expect(snapshot.inboxResponseSla).toEqual({
       waitingForResponse: 5,

@@ -26,6 +26,26 @@ import {
 import type { CreateClientWebhookDto } from "./dto/create-client-webhook.dto.js";
 import type { UpdateClientWebhookDto } from "./dto/update-client-webhook.dto.js";
 
+interface ClientWebhookEndpointHealthRow {
+  id: string;
+  active: boolean;
+  deliveriesTotal: number;
+  pending: number;
+  due: number;
+  leased: number;
+  delivered: number;
+  failed: number;
+  failed24h: number;
+  lastDeliveredAt: Date | null;
+  lastFailedAt: Date | null;
+}
+
+export type ClientWebhookEndpointHealthStatus =
+  | "INACTIVE"
+  | "NO_EVIDENCE"
+  | "HEALTHY"
+  | "DEGRADED";
+
 @Injectable()
 export class ClientWebhooksService {
   constructor(
@@ -105,6 +125,74 @@ export class ClientWebhooksService {
     }
 
     return endpoint;
+  }
+
+  async healthEvidence(tenantId: string, id: string) {
+    const rows =
+      await this.prisma.$queryRaw<ClientWebhookEndpointHealthRow[]>(Prisma.sql`
+        SELECT
+          e."id",
+          e."active",
+          COUNT(d."id")::int AS "deliveriesTotal",
+          COUNT(d."id") FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+          )::int AS "pending",
+          COUNT(d."id") FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+              AND d."nextAttemptAt" <= NOW()
+              AND (
+                d."processingLeaseUntil" IS NULL
+                OR d."processingLeaseUntil" <= NOW()
+              )
+          )::int AS "due",
+          COUNT(d."id") FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+              AND d."processingLeaseUntil" > NOW()
+          )::int AS "leased",
+          COUNT(d."id") FILTER (
+            WHERE d."deliveredAt" IS NOT NULL
+          )::int AS "delivered",
+          COUNT(d."id") FILTER (
+            WHERE d."failedAt" IS NOT NULL
+          )::int AS "failed",
+          COUNT(d."id") FILTER (
+            WHERE d."failedAt" >= NOW() - INTERVAL '24 hours'
+          )::int AS "failed24h",
+          MAX(d."deliveredAt") AS "lastDeliveredAt",
+          MAX(d."failedAt") AS "lastFailedAt"
+        FROM "ClientWebhookEndpoint" AS e
+        LEFT JOIN "ClientWebhookDelivery" AS d
+          ON d."endpointId" = e."id"
+          AND d."tenantId" = e."tenantId"
+        WHERE e."id" = ${id}::uuid
+          AND e."tenantId" = ${tenantId}::uuid
+        GROUP BY e."id", e."active"
+      `);
+
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundException("Client webhook endpoint not found");
+    }
+
+    const status = this.endpointHealthStatus(row);
+    return {
+      endpointId: row.id,
+      active: row.active,
+      status,
+      deliveriesTotal: row.deliveriesTotal,
+      pending: row.pending,
+      due: row.due,
+      leased: row.leased,
+      delivered: row.delivered,
+      failed: row.failed,
+      failed24h: row.failed24h,
+      lastDeliveredAt: row.lastDeliveredAt?.toISOString() ?? null,
+      lastFailedAt: row.lastFailedAt?.toISOString() ?? null,
+      generatedAt: new Date().toISOString(),
+    };
   }
 
   async update(
@@ -216,6 +304,24 @@ export class ClientWebhooksService {
       ...this.safeEndpoint(endpoint),
       signingSecret,
     };
+  }
+
+  private endpointHealthStatus(
+    row: ClientWebhookEndpointHealthRow,
+  ): ClientWebhookEndpointHealthStatus {
+    if (!row.active) {
+      return "INACTIVE";
+    }
+    const lastFailure = row.lastFailedAt?.getTime() ?? 0;
+    const lastSuccess = row.lastDeliveredAt?.getTime() ?? 0;
+    if (lastFailure === 0 && lastSuccess === 0) {
+      return "NO_EVIDENCE";
+    }
+
+    if (lastFailure >= lastSuccess) {
+      return "DEGRADED";
+    }
+    return "HEALTHY";
   }
 
   private safeSelect() {
