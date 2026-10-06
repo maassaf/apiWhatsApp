@@ -89,6 +89,10 @@ function baseEnv(port: number, apiKey: string): NodeJS.ProcessEnv {
     CERTIFICATION_MAX_OUTBOX_DUE: "0",
     CERTIFICATION_MAX_OUTBOX_WITH_ERRORS: "0",
     CERTIFICATION_MAX_OUTBOX_OLDEST_AGE_SECONDS: "60",
+    CERTIFICATION_MAX_CLIENT_WEBHOOK_PENDING: "0",
+    CERTIFICATION_MAX_CLIENT_WEBHOOK_DUE: "0",
+    CERTIFICATION_MAX_CLIENT_WEBHOOK_FAILED: "0",
+    CERTIFICATION_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS: "60",
     CERTIFICATION_MAX_INBOX_OVERDUE_UNESCALATED: "",
     CERTIFICATION_MAX_INBOX_ESCALATED_UNRESOLVED: "",
   };
@@ -96,7 +100,12 @@ function baseEnv(port: number, apiKey: string): NodeJS.ProcessEnv {
 
 function certificationServer(
   apiKey: string,
-  options: { version?: string; outboxPending?: number } = {},
+  options: {
+    version?: string;
+    outboxPending?: number;
+    clientWebhookPending?: number;
+    clientWebhookFailed?: number;
+  } = {},
 ): ReturnType<typeof createServer> {
   return createServer((request: IncomingMessage, response: ServerResponse) => {
     if (request.method === "GET" && request.url === "/api/health/live") {
@@ -137,6 +146,26 @@ function certificationServer(
           leased: 0,
           withErrors: 0,
           oldestPendingAgeSeconds: pending > 0 ? 5 : null,
+        },
+        clientWebhooks: {
+          endpointsTotal: 1,
+          activeEndpoints: 1,
+          deliveriesTotal: 10,
+          pending: options.clientWebhookPending ?? 0,
+          due: options.clientWebhookPending ?? 0,
+          leased: 0,
+          delivered: 10,
+          failed: options.clientWebhookFailed ?? 0,
+          withErrors: options.clientWebhookFailed ?? 0,
+          oldestPendingAgeSeconds:
+            (options.clientWebhookPending ?? 0) > 0 ? 5 : null,
+          lastDeliveredAt: new Date().toISOString(),
+          lastFailedAt:
+            (options.clientWebhookFailed ?? 0) > 0
+              ? new Date().toISOString()
+              : null,
+          endpointsWithFailures24h:
+            (options.clientWebhookFailed ?? 0) > 0 ? 1 : 0,
         },
         inboxResponseSla: {
           waitingForResponse: 0,
@@ -199,6 +228,28 @@ describe("production certification runner", () => {
       expect(result.code).toBe(1);
       expect(report.gates?.version).toBe(false);
       expect(report.passed).toBe(false);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("fails certification when client-webhook backlog exceeds the configured gate", async () => {
+    const apiKey = "client-webhook-backlog-test-key";
+    const server = certificationServer(apiKey, {
+      clientWebhookPending: 2,
+      clientWebhookFailed: 1,
+    });
+    const port = await listen(server);
+    try {
+      const result = await runRunner(baseEnv(port, apiKey));
+      const report = reportFrom(result.stdout);
+
+      expect(result.code).toBe(1);
+      expect(report.gates?.clientWebhookPending).toBe(false);
+      expect(report.gates?.clientWebhookDue).toBe(false);
+      expect(report.gates?.clientWebhookFailed).toBe(false);
+      expect(report.passed).toBe(false);
+      expect(result.stdout).not.toContain(apiKey);
     } finally {
       await closeServer(server);
     }
