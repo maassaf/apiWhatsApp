@@ -234,7 +234,9 @@ model ClientWebhookDeliveryAttempt {
 
   @@unique([deliveryId, redriveSequence, attemptNumber], map: "ClientWebhookAttempt_delivery_cycle_attempt_key")
   @@index([tenantId, createdAt], map: "ClientWebhookAttempt_tenant_created_idx")
+  @@index([tenantId, outcome, completedAt], map: "ClientWebhookAttempt_tenant_outcome_completed_idx")
   @@index([endpointId, createdAt], map: "ClientWebhookAttempt_endpoint_created_idx")
+  @@index([endpointId, outcome, completedAt], map: "ClientWebhookAttempt_endpoint_outcome_completed_idx")
   @@index([deliveryId, createdAt], map: "ClientWebhookAttempt_delivery_created_idx")
 }
 
