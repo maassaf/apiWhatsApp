@@ -299,6 +299,32 @@ function validateApiProductionConfigOnly(config: EnvironmentConfig, issues: Vali
     1,
     100,
   );
+  validateInteger(
+    config,
+    issues,
+    "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT",
+    1,
+    1000,
+  );
+
+  const maxActiveEndpoints = Number(
+    text(config, "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT") || 25,
+  );
+  const maxTotalEndpoints = Number(
+    text(config, "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT") || 100,
+  );
+  if (
+    Number.isInteger(maxActiveEndpoints)
+    && Number.isInteger(maxTotalEndpoints)
+    && maxActiveEndpoints > maxTotalEndpoints
+  ) {
+    issue(
+      issues,
+      "CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT",
+      "must not exceed CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT",
+    );
+  }
+
   validateMediaProductionConfig(config, issues);
 }
 
