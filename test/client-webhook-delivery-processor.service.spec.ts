@@ -559,6 +559,67 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     expect(attemptCreateMany).not.toHaveBeenCalled();
   });
 
+  it("fences a stale retry result after a concurrent redrive changed the cycle", async () => {
+    httpPost.mockResolvedValue(429);
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+    deliveryFindUnique.mockResolvedValue({ id: delivery.id });
+
+    await privateService.processDelivery({
+      ...delivery,
+      redriveCount: 2,
+      attemptCount: 3,
+    });
+
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: delivery.id,
+        attemptCount: 3,
+        redriveCount: 2,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      }),
+      data: expect.objectContaining({
+        processingLeaseUntil: null,
+        responseStatus: 429,
+      }),
+    });
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          redriveSequence: 2,
+          attemptNumber: 3,
+          outcome: "SUPERSEDED",
+          responseStatus: 429,
+        }),
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("deduplicates repeated stale completion evidence by delivery cycle and attempt", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+    deliveryFindUnique.mockResolvedValue({ id: delivery.id });
+
+    await privateService.processDelivery(delivery);
+    await privateService.processDelivery(delivery);
+
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledTimes(2);
+    for (const [call] of attemptCreateMany.mock.calls) {
+      expect(call).toEqual({
+        data: [
+          expect.objectContaining({
+            deliveryId: delivery.id,
+            redriveSequence: 0,
+            attemptNumber: 1,
+            outcome: "SUPERSEDED",
+          }),
+        ],
+        skipDuplicates: true,
+      });
+    }
+  });
+
   it("fails terminally when the configured attempt limit is exhausted", async () => {
     httpPost.mockResolvedValue(503);
 
