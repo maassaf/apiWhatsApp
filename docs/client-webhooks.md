@@ -47,6 +47,24 @@ Delivery uses HMAC-SHA256 over:
 
 The signature format is `v1=<hex-digest>`. Receivers should validate both the signature and an acceptable timestamp freshness window before processing an event.
 
+## Rotation-safe signing generations
+
+Each endpoint has a monotonically increasing internal signing-secret generation. A durable `ClientWebhookDelivery` snapshots that generation when fanout occurs.
+
+Rotation semantics:
+
+- rotation is serialized per endpoint inside the database transaction;
+- the previous encrypted generation is archived before the endpoint switches to the new generation;
+- plaintext is returned only for the newly generated secret in the rotation response;
+- deliveries created before rotation continue to use the generation they captured;
+- deliveries created after rotation use the new endpoint generation;
+- retries and explicit redrive preserve the original captured generation;
+- if the captured generation cannot be resolved, delivery fails closed before any network request;
+- retired generations remain encrypted at rest and are never returned by list/detail, delivery, audit, metrics, or health APIs;
+- deleting the endpoint cascades its retired encrypted generations.
+
+This prevents a queued event from silently changing signing keys because an operator rotated the endpoint secret after the event was durably created.
+
 ## Delivery worker
 
 The worker claims durable deliveries with PostgreSQL `FOR UPDATE SKIP LOCKED` leases so multiple worker replicas can process concurrently without intentionally claiming the same row.
