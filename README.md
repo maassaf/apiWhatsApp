@@ -175,11 +175,22 @@ IMAGE
 VIDEO
 AUDIO
 DOCUMENT
+LOCATION
+CONTACT
+INTERACTIVE
 ```
 
 Template messages require explicit `OPTED_IN` consent and an approved synchronized template. Free-form text and media messages require an open customer-service window.
 
 Media messages accept exactly one existing Meta media `id` or an absolute HTTPS `link`. Image/video/document can carry a bounded caption; document can also carry a bounded filename. See `docs/media-messaging.md`.
+
+Rich service-window messages are validated before persistence and use provider-neutral camelCase payloads:
+
+- `LOCATION`: `latitude`, `longitude`, optional `name` / `address`;
+- `CONTACT`: one or more structured contact cards under `contacts`;
+- `INTERACTIVE`: bounded reply buttons (`kind=BUTTON`) or list menus (`kind=LIST`) using Meta Cloud API limits.
+
+These message types reuse the same consent/service-window, sender selection, idempotency, transactional outbox, traffic-class, retry, rate-limit and audit/trace boundaries as existing free-form messaging.
 
 Outbound lifecycle:
 
