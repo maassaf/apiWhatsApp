@@ -158,11 +158,22 @@ export class ClientWebhooksService {
           COUNT(d."id") FILTER (
             WHERE d."failedAt" IS NOT NULL
           )::int AS "failed",
-          COUNT(d."id") FILTER (
-            WHERE d."failedAt" >= NOW() - INTERVAL '24 hours'
-          )::int AS "failed24h",
+          (
+            SELECT COUNT(*)::int
+            FROM "ClientWebhookDeliveryAttempt" AS a
+            WHERE a."endpointId" = e."id"
+              AND a."tenantId" = e."tenantId"
+              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+              AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+          ) AS "failed24h",
           MAX(d."deliveredAt") AS "lastDeliveredAt",
-          MAX(d."failedAt") AS "lastFailedAt"
+          (
+            SELECT MAX(a."completedAt")
+            FROM "ClientWebhookDeliveryAttempt" AS a
+            WHERE a."endpointId" = e."id"
+              AND a."tenantId" = e."tenantId"
+              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+          ) AS "lastFailedAt"
         FROM "ClientWebhookEndpoint" AS e
         LEFT JOIN "ClientWebhookDelivery" AS d
           ON d."endpointId" = e."id"
