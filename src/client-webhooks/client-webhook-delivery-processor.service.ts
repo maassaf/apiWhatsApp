@@ -314,6 +314,23 @@ export class ClientWebhookDeliveryProcessorService
       });
 
       if (updated.count !== 1) {
+        await transaction.clientWebhookDeliveryAttempt.createMany({
+          data: [{
+            tenantId: delivery.tenantId,
+            endpointId: delivery.endpointId,
+            deliveryId: delivery.id,
+            redriveSequence: delivery.redriveCount,
+            attemptNumber: delivery.attemptCount,
+            outcome: ClientWebhookDeliveryAttemptOutcome.SUPERSEDED,
+            startedAt: attemptStartedAt,
+            completedAt,
+            durationMs,
+            responseStatus,
+            errorSummary:
+              "Lease ownership changed before outcome persistence",
+          }],
+          skipDuplicates: true,
+        });
         return false;
       }
 
@@ -339,7 +356,7 @@ export class ClientWebhookDeliveryProcessorService
 
     if (!persisted) {
       this.logger.warn(
-        `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} redrive=${delivery.redriveCount} lost its lease; ignoring stale outcome`,
+        `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} redrive=${delivery.redriveCount} was superseded before persistence`,
       );
     }
     return persisted;
