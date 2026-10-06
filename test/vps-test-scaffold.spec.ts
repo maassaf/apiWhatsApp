@@ -96,6 +96,8 @@ describe("isolated VPS test scaffold", () => {
     expect(compose).toContain('cpus: "');
     expect(env).toContain("API_MEMORY_LIMIT=1g");
     expect(env).toContain("WORKER_MEMORY_LIMIT=1g");
+    expect(env).toContain("CLIENT_WEBHOOK_MAX_ACTIVE_ENDPOINTS_PER_TENANT=25");
+    expect(env).toContain("CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT=100");
   });
 
   it("rechecks exact HEAD and a clean source tree after candidate verification", () => {
@@ -191,6 +193,25 @@ describe("isolated VPS test scaffold", () => {
     );
     expect(verifyPosition).toBeGreaterThan(0);
     expect(dependencyStartPosition).toBeGreaterThan(verifyPosition);
+  });
+
+  it("binds tenant bootstrap tooling to the exact deployed revision and owned project", () => {
+    const bootstrap = read("bootstrap-test-tenant.sh");
+
+    expect(bootstrap).toContain(
+      'DEPLOYED_REVISION_FILE="$STATE_DIR/deployed-revision"',
+    );
+    expect(bootstrap).toContain(
+      '[[ "$APP_REVISION" == "$deployed_revision" ]]',
+    );
+    expect(bootstrap).toContain(
+      'container_revision="$("${compose[@]}" exec -T api printenv APP_REVISION',
+    );
+    expect(bootstrap).toContain(
+      '[[ "$container_revision" == "$deployed_revision" ]]',
+    );
+    expect(bootstrap).toContain("PROJECT_MARKER");
+    expect(bootstrap).toContain("--project-name");
   });
 
   it("keeps certification API keys ephemeral and out of repository state", () => {
