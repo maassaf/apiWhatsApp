@@ -461,6 +461,7 @@ model Conversation {
   senderId                String                         @db.Uuid
   assignedAgentId         String?                        @db.Uuid
   status                  ConversationStatus             @default(OPEN)
+  lifecycleRevision       Int                            @default(1)
   priority                ConversationPriority           @default(NORMAL)
   unreadCount             Int                            @default(0)
   lastMessageAt           DateTime

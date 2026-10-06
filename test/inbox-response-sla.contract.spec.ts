@@ -41,11 +41,19 @@ describe("inbox response SLA contract", () => {
   });
 
   it("embeds monotonic inbound SLA-cycle admission in the atomic conversation upsert", async () => {
-    const queryRaw = jest.fn().mockResolvedValue([{ id: "conversation-1" }]);
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([{ pg_advisory_xact_lock: null }])
+      .mockResolvedValueOnce([
+        { id: "conversation-1", lifecycleRevision: 1 },
+      ]);
     const service = new ConversationActivityService();
 
     await service.recordInbound(
-      { $queryRaw: queryRaw } as never,
+      {
+        $queryRaw: queryRaw,
+        conversation: { findUnique: jest.fn().mockResolvedValue(null) },
+      } as never,
       {
         tenantId: "11111111-1111-4111-8111-111111111111",
         senderId: "22222222-2222-4222-8222-222222222222",
@@ -54,18 +62,24 @@ describe("inbox response SLA contract", () => {
       },
     );
 
-    const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const sql = renderSql(queryRaw.mock.calls[1]?.[0]);
     expect(sql).toContain('"responseSlaStartedAt"');
     expect(sql).toContain('"responseSlaDueAt"');
     expect(sql).toContain('"responseSlaRespondedAt"');
     expect(sql).toContain('"responseSlaEscalatedAt"');
     expect(sql).toContain('"ConversationTeamAssignment"');
     expect(sql).toContain('"responseSlaMinutes"');
-    expect(sql).toContain("EXCLUDED.\"lastInboundAt\" > COALESCE");
+    expect(sql).toContain('EXCLUDED."lastInboundAt" > COALESCE');
   });
 
   it("closes one active SLA cycle only for qualifying free-form outbound traffic", async () => {
-    const queryRaw = jest.fn().mockResolvedValue([{ id: "conversation-1" }]);
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([{ pg_advisory_xact_lock: null }])
+      .mockResolvedValueOnce([
+        { id: "conversation-1", lifecycleRevision: 1 },
+      ]);
     const service = new ConversationActivityService();
 
     await service.recordOutbound(
@@ -75,6 +89,7 @@ describe("inbox response SLA contract", () => {
             id: "33333333-3333-4333-8333-333333333333",
           }),
         },
+        conversation: { findUnique: jest.fn().mockResolvedValue(null) },
         $queryRaw: queryRaw,
       } as never,
       {
@@ -86,10 +101,15 @@ describe("inbox response SLA contract", () => {
       },
     );
 
-    const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const sql = renderSql(queryRaw.mock.calls[1]?.[0]);
     expect(sql).toContain('"responseSlaRespondedAt"');
     expect(sql).toContain('"responseSlaEscalatedAt"');
-    expect(sql).toContain("EXCLUDED.\"lastOutboundAt\" >= \"Conversation\".\"responseSlaStartedAt\"");
-    expect(sql).toContain("WHEN \"Conversation\".\"status\" = 'RESOLVED'");
+    expect(sql).toContain(
+      'EXCLUDED."lastOutboundAt" >= "Conversation"."responseSlaStartedAt"',
+    );
+    expect(sql).toContain(
+      'WHEN "Conversation"."status" = \'RESOLVED\'',
+    );
   });
 });

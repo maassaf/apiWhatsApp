@@ -37,6 +37,8 @@ The initial contract reserves these event families:
 
 A subscription must select at least one supported event.
 
+Conversation lifecycle events use a persisted `lifecycleRevision` to make transitions idempotent. Initial creation emits `conversation.opened` at revision 1. Resolving a conversation increments the revision and emits `conversation.resolved`; reopening a resolved conversation increments it again and emits `conversation.opened`. Repeated inbound/outbound activity while the conversation remains active does not emit another opened event.
+
 ## Signing contract
 
 Delivery uses HMAC-SHA256 over:
