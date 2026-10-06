@@ -109,6 +109,13 @@ describe("OperationsService", () => {
       expect.objectContaining({ where: { campaign: { tenantId: TENANT_ID } } }),
     );
     expect(queryRaw).toHaveBeenCalledTimes(4);
+    const clientWebhookSql =
+      (queryRaw.mock.calls[2]?.[0] as { strings?: readonly string[] })
+        .strings?.join(" ") ?? "";
+    expect(clientWebhookSql).toContain('"ClientWebhookDeliveryAttempt"');
+    expect(clientWebhookSql).toContain(
+      "'FAILED_TERMINAL'::\"ClientWebhookDeliveryAttemptOutcome\"",
+    );
 
     expect(snapshot.messages.total).toBe(10);
     expect(snapshot.messages.byStatus.QUEUED).toBe(4);
