@@ -16,6 +16,7 @@ import {
   ClientWebhookDeliveryState,
   type ListClientWebhookDeliveriesQueryDto,
 } from "./dto/client-webhook-delivery-query.dto.js";
+import type { ListClientWebhookAttemptsQueryDto } from "./dto/list-client-webhook-attempts-query.dto.js";
 
 const deliverySelect = {
   id: true,
@@ -23,6 +24,7 @@ const deliverySelect = {
   eventType: true,
   sourceEventKey: true,
   attemptCount: true,
+  redriveCount: true,
   nextAttemptAt: true,
   processingLeaseUntil: true,
   deliveredAt: true,
@@ -100,6 +102,54 @@ export class ClientWebhookDeliveriesService {
     };
   }
 
+  async listAttempts(
+    tenantId: string,
+    deliveryId: string,
+    query: ListClientWebhookAttemptsQueryDto,
+  ) {
+    if (
+      !Number.isInteger(query.limit)
+      || query.limit < 1
+      || query.limit > 100
+    ) {
+      throw new BadRequestException(
+        "Invalid client webhook attempt page parameters",
+      );
+    }
+
+    const delivery = await this.prisma.clientWebhookDelivery.findFirst({
+      where: { id: deliveryId, tenantId },
+      select: { id: true },
+    });
+    if (!delivery) {
+      throw new NotFoundException("Client webhook delivery not found");
+    }
+
+    const items = await this.prisma.clientWebhookDeliveryAttempt.findMany({
+      where: { tenantId, deliveryId },
+      orderBy: [
+        { redriveSequence: "desc" },
+        { attemptNumber: "desc" },
+        { createdAt: "desc" },
+      ],
+      take: query.limit,
+      select: {
+        id: true,
+        redriveSequence: true,
+        attemptNumber: true,
+        outcome: true,
+        startedAt: true,
+        completedAt: true,
+        durationMs: true,
+        responseStatus: true,
+        errorSummary: true,
+        createdAt: true,
+      },
+    });
+
+    return { items };
+  }
+
   async redrive(
     principal: ApiPrincipal,
     id: string,
@@ -115,6 +165,7 @@ export class ClientWebhookDeliveriesService {
           endpointId: true,
           eventType: true,
           attemptCount: true,
+          redriveCount: true,
           failedAt: true,
           responseStatus: true,
         },
@@ -140,6 +191,7 @@ export class ClientWebhookDeliveriesService {
         },
         data: {
           attemptCount: 0,
+          redriveCount: { increment: 1 },
           nextAttemptAt: resetAt,
           processingLeaseUntil: null,
           deliveredAt: null,
@@ -170,6 +222,7 @@ export class ClientWebhookDeliveriesService {
           endpointId: existing.endpointId,
           eventType: existing.eventType,
           previousAttemptCount: existing.attemptCount,
+          previousRedriveCount: existing.redriveCount,
           previousResponseStatus: existing.responseStatus,
         },
       );
