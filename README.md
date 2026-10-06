@@ -154,6 +154,8 @@ operations:read
 api_keys:read
 api_keys:write
 audit:read
+client_webhooks:read
+client_webhooks:write
 ```
 
 A delegated API key cannot create another key with privileges it does not itself hold.
@@ -449,6 +451,15 @@ Tenant operational diagnostics:
 GET /api/v1/operations/snapshot
 ```
 
+The snapshot includes outbound client-webhook endpoint and delivery counters. Per-subscription health evidence is available at:
+
+```text
+GET /api/v1/client-webhooks/{endpointId}/health
+Required scope: client_webhooks:read
+```
+
+Client endpoint failures are tenant integration evidence, not platform dependency failures, so they do not make `/api/health/ready` fail.
+
 Prometheus metrics:
 
 ```text
@@ -456,7 +467,7 @@ GET /api/metrics
 Authorization: Bearer <METRICS_BEARER_TOKEN>
 ```
 
-Metrics labels are bounded and do not include tenant IDs, phones, message IDs, campaign IDs, payloads, raw dynamic paths, or user-provided strings.
+Metrics labels are bounded and do not include tenant IDs, phones, message IDs, campaign IDs, endpoint IDs, payloads, raw dynamic paths, or user-provided strings. Global gauges include outbound client-webhook pending/due/leased/delivered/failed state without customer-identifying labels.
 
 Valid W3C `traceparent` and bounded `x-request-id` values propagate through HTTP, transactional outbox, RabbitMQ retry/DLQ flow, and outbound worker correlation. Optional OTLP/HTTP JSON export now emits the outbound hierarchy `HTTP SERVER -> RabbitMQ PRODUCER -> worker CONSUMER -> Meta CLIENT`. Collector failure is telemetry-only and does not affect application readiness or message processing; tracing headers are not forwarded to Meta.
 

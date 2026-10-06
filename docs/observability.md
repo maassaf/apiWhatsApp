@@ -446,7 +446,7 @@ api_whatsapp_outbox_leased
 api_whatsapp_outbox_oldest_pending_age_seconds
 ```
 
-### Durable webhook processor
+### Durable inbound webhook processor
 
 ```text
 api_whatsapp_webhook_pending
@@ -454,6 +454,19 @@ api_whatsapp_webhook_due
 api_whatsapp_webhook_leased
 api_whatsapp_webhook_oldest_pending_age_seconds
 ```
+
+### Outbound client webhook delivery
+
+```text
+api_whatsapp_client_webhook_pending
+api_whatsapp_client_webhook_due
+api_whatsapp_client_webhook_leased
+api_whatsapp_client_webhook_oldest_pending_age_seconds
+api_whatsapp_client_webhook_delivered
+api_whatsapp_client_webhook_failed
+```
+
+These client-webhook metrics are global gauges with no tenant or endpoint labels. Tenant/endpoint investigation uses the authenticated operations and endpoint-health APIs instead of creating high-cardinality Prometheus series.
 
 The durable metrics are read from PostgreSQL at scrape time. This means they represent recoverable platform state rather than per-process counters that disappear when a replica restarts.
 
@@ -486,7 +499,9 @@ They include:
 
 - metrics target down;
 - transactional outbox stalled for more than five minutes;
-- durable webhook processing stalled for more than five minutes;
+- durable inbound webhook processing stalled for more than five minutes;
+- outbound client-webhook delivery stalled for more than five minutes;
+- terminal client-webhook failures requiring endpoint investigation/redrive;
 - sustained HTTP 5xx rate above five percent.
 
 The repository ships rules only. Alertmanager routing, paging policy, notification receivers, inhibition rules, maintenance windows, and environment-specific thresholds remain deployment responsibilities.
@@ -499,12 +514,13 @@ At minimum graph:
 2. p50/p95/p99 request duration derived from the histogram;
 3. 4xx and 5xx rates;
 4. outbox pending/due/oldest age;
-5. webhook pending/due/oldest age;
-6. message counts by current status;
-7. campaign recipient counts by orchestration status;
-8. process RSS and heap usage;
-9. OTLP collector accepted/dropped spans from collector-side metrics;
-10. trace latency/error waterfalls across HTTP server -> RabbitMQ producer -> worker consumer -> Meta client spans.
+5. inbound webhook pending/due/oldest age;
+6. outbound client-webhook pending/due/oldest age plus terminal failures;
+7. message counts by current status;
+8. campaign recipient counts by orchestration status;
+9. process RSS and heap usage;
+10. OTLP collector accepted/dropped spans from collector-side metrics;
+11. trace latency/error waterfalls across HTTP server -> RabbitMQ producer -> worker consumer -> Meta client spans.
 
 ## Health versus telemetry
 

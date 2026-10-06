@@ -30,6 +30,11 @@ interface BacklogRow {
   oldestPendingAgeSeconds: number | null;
 }
 
+interface ClientWebhookMetricsRow extends BacklogRow {
+  delivered: number;
+  failed: number;
+}
+
 @Injectable()
 export class MetricsService {
   private readonly http = new Map<string, HttpSeries>();
@@ -72,7 +77,14 @@ export class MetricsService {
   }
 
   async render(): Promise<string> {
-    const [messageRows, campaignRows, recipientRows, outboxRows, webhookRows] = await Promise.all([
+    const [
+      messageRows,
+      campaignRows,
+      recipientRows,
+      outboxRows,
+      webhookRows,
+      clientWebhookRows,
+    ] = await Promise.all([
       this.prisma.message.groupBy({
         by: ["status"],
         _count: { _all: true },
@@ -119,6 +131,36 @@ export class MetricsService {
           ))::int AS "oldestPendingAgeSeconds"
         FROM "WebhookEvent"
       `),
+      this.prisma.$queryRaw<ClientWebhookMetricsRow[]>(Prisma.sql`
+        SELECT
+          COUNT(*) FILTER (
+            WHERE "deliveredAt" IS NULL
+              AND "failedAt" IS NULL
+          )::int AS "pending",
+          COUNT(*) FILTER (
+            WHERE "deliveredAt" IS NULL
+              AND "failedAt" IS NULL
+              AND "nextAttemptAt" <= NOW()
+              AND (
+                "processingLeaseUntil" IS NULL
+                OR "processingLeaseUntil" <= NOW()
+              )
+          )::int AS "due",
+          COUNT(*) FILTER (
+            WHERE "deliveredAt" IS NULL
+              AND "failedAt" IS NULL
+              AND "processingLeaseUntil" > NOW()
+          )::int AS "leased",
+          COUNT(*) FILTER (WHERE "deliveredAt" IS NOT NULL)::int AS "delivered",
+          COUNT(*) FILTER (WHERE "failedAt" IS NOT NULL)::int AS "failed",
+          EXTRACT(EPOCH FROM (
+            NOW() - MIN("createdAt") FILTER (
+              WHERE "deliveredAt" IS NULL
+                AND "failedAt" IS NULL
+            )
+          ))::int AS "oldestPendingAgeSeconds"
+        FROM "ClientWebhookDelivery"
+      `),
     ]);
 
     const messages = this.zeroedRecord(MessageStatus);
@@ -136,6 +178,11 @@ export class MetricsService {
 
     const outbox = outboxRows[0] ?? this.emptyBacklog();
     const webhooks = webhookRows[0] ?? this.emptyBacklog();
+    const clientWebhooks = clientWebhookRows[0] ?? {
+      ...this.emptyBacklog(),
+      delivered: 0,
+      failed: 0,
+    };
     const memory = process.memoryUsage();
     const lines: string[] = [];
 
@@ -155,7 +202,25 @@ export class MetricsService {
       recipients,
     );
     this.renderBacklog(lines, "outbox", "Transactional outbox", outbox);
-    this.renderBacklog(lines, "webhook", "Durable webhook processor", webhooks);
+    this.renderBacklog(lines, "webhook", "Durable inbound webhook processor", webhooks);
+    this.renderBacklog(
+      lines,
+      "client_webhook",
+      "Durable outbound client webhook delivery",
+      clientWebhooks,
+    );
+    this.addGauge(
+      lines,
+      "api_whatsapp_client_webhook_delivered",
+      "Outbound client webhook deliveries completed successfully.",
+      clientWebhooks.delivered,
+    );
+    this.addGauge(
+      lines,
+      "api_whatsapp_client_webhook_failed",
+      "Outbound client webhook deliveries in terminal failure.",
+      clientWebhooks.failed,
+    );
 
     return `${lines.join("\n")}\n`;
   }

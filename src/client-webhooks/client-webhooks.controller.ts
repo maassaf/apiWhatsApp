@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -50,6 +51,22 @@ export class ClientWebhooksController {
   @ApiOperation({ summary: "List tenant outbound webhook subscriptions" })
   list(@CurrentPrincipal() principal: ApiPrincipal) {
     return this.clientWebhooks.list(principal.tenantId);
+  }
+
+  @Get(":id/health")
+  @Header("Cache-Control", "private, no-store")
+  @RequireScopes(ApiScope.CLIENT_WEBHOOKS_READ)
+  @ApiOperation({
+    summary: "Get delivery-derived health evidence for one tenant webhook endpoint",
+  })
+  healthEvidence(
+    @CurrentPrincipal() principal: ApiPrincipal,
+    @Param("id", endpointIdPipe) id: string,
+  ) {
+    return this.clientWebhooks.healthEvidence(
+      principal.tenantId,
+      id,
+    );
   }
 
   @Get(":id")

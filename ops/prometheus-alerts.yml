@@ -28,6 +28,24 @@ groups:
           summary: apiWhatsApp webhook processor is stalled
           description: The oldest unprocessed durable webhook has been pending for more than five minutes.
 
+      - alert: ApiWhatsAppClientWebhookDeliveryStalled
+        expr: api_whatsapp_client_webhook_pending > 0 and api_whatsapp_client_webhook_oldest_pending_age_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: apiWhatsApp outbound client webhook delivery is stalled
+          description: The oldest pending client webhook delivery has remained incomplete for more than five minutes.
+
+      - alert: ApiWhatsAppClientWebhookTerminalFailures
+        expr: api_whatsapp_client_webhook_failed > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: apiWhatsApp has terminal client webhook delivery failures
+          description: One or more tenant client webhook deliveries remain terminally failed and require endpoint investigation or redrive.
+
       - alert: ApiWhatsAppHighHttp5xxRate
         expr: |
           sum(rate(api_whatsapp_http_requests_total{status_code=~"5.."}[5m]))
