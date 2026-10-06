@@ -96,7 +96,7 @@ GET /api/v1/client-webhook-deliveries/{deliveryId}/attempts
 Required scope: client_webhooks:read
 ```
 
-Attempt evidence records the redrive cycle, attempt number, outcome (`SUCCESS`, `RETRY_SCHEDULED`, or `FAILED_TERMINAL`), timestamps, duration, HTTP status when available, and a bounded error summary. It never stores the raw webhook payload, response body, request headers, endpoint secret, or encrypted secret fields. History is retained across redrive operations; redrive starts a new cycle instead of deleting prior evidence.
+Attempt evidence records the redrive cycle, attempt number, outcome (`SUCCESS`, `RETRY_SCHEDULED`, `FAILED_TERMINAL`, or `SUPERSEDED`), timestamps, duration, HTTP status when available, and a bounded error summary. `SUPERSEDED` means a worker performed a real attempt but lost lease ownership before it could persist the result; the stale worker is fenced from mutating current delivery state. It never stores the raw webhook payload, response body, request headers, endpoint secret, or encrypted secret fields. History is retained across redrive operations; redrive starts a new cycle instead of deleting prior evidence.
 
 Terminal failures can be explicitly redriven:
 
