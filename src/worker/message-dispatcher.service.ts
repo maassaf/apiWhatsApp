@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import { performance } from "node:perf_hooks";
 import { Message, MessageStatus, MessageTrafficClass, Prisma } from "../generated/prisma/client.js";
 import { MetaApiError } from "../meta/meta-api.error.js";
@@ -45,6 +47,7 @@ export class MessageDispatcherService {
     private readonly rateLimiter: DistributedRateLimiterService,
     @Optional() private readonly traceContext?: TraceContextService,
     @Optional() private readonly otlp?: OtlpTraceExporterService,
+    @Optional() private readonly clientWebhookFanout?: ClientWebhookFanoutService,
   ) {}
 
   async dispatch(job: OutboundQueueJob): Promise<QueueProcessingResult> {
@@ -109,23 +112,44 @@ export class MessageDispatcherService {
 
     try {
       const result = await this.sendToMeta(message, sender);
-      await this.prisma.message.update({
-        where: { id: message.id },
-        data: {
-          status: MessageStatus.SUBMITTED,
-          providerMessageId: result.providerMessageId,
-          providerResponse: this.toJson(result.response),
-          submittedAt: new Date(),
-          processingLeaseUntil: null,
-          errorCode: null,
-          errorMessage: null,
-          statusEvents: {
-            create: {
-              status: MessageStatus.SUBMITTED,
-              payload: { providerMessageId: result.providerMessageId },
+      const submittedAt = new Date();
+      await this.prisma.$transaction(async (transaction) => {
+        await transaction.message.update({
+          where: { id: message.id },
+          data: {
+            status: MessageStatus.SUBMITTED,
+            providerMessageId: result.providerMessageId,
+            providerResponse: this.toJson(result.response),
+            submittedAt,
+            processingLeaseUntil: null,
+            errorCode: null,
+            errorMessage: null,
+            statusEvents: {
+              create: {
+                status: MessageStatus.SUBMITTED,
+                createdAt: submittedAt,
+                payload: { providerMessageId: result.providerMessageId },
+              },
             },
           },
-        },
+        });
+
+        if (message.tenantId) {
+          await this.clientWebhookFanout?.enqueue(transaction, {
+            tenantId: message.tenantId,
+            eventType: ClientWebhookEventType.MESSAGE_SUBMITTED,
+            sourceEventKey: result.providerMessageId,
+            occurredAt: submittedAt,
+            data: {
+              messageId: message.id,
+              providerMessageId: result.providerMessageId,
+              senderId: message.senderId,
+              conversationId: message.conversationId,
+              type: message.type,
+              trafficClass: message.trafficClass,
+            },
+          });
+        }
       });
       return { action: "ack" };
     } catch (error) {
@@ -415,22 +439,54 @@ export class MessageDispatcherService {
     errorMessage: string,
     response?: unknown,
   ): Promise<void> {
-    await this.prisma.message.update({
-      where: { id: messageId },
-      data: {
-        status: MessageStatus.FAILED,
-        processingLeaseUntil: null,
-        errorCode,
-        errorMessage: errorMessage.slice(0, 2000),
-        failedAt: new Date(),
-        ...(response !== undefined ? { providerResponse: this.toJson(response) } : {}),
-        statusEvents: {
-          create: {
-            status: MessageStatus.FAILED,
-            payload: this.toJson({ errorCode, errorMessage, response }),
+    const failedAt = new Date();
+
+    await this.prisma.$transaction(async (transaction) => {
+      const failed = await transaction.message.update({
+        where: { id: messageId },
+        data: {
+          status: MessageStatus.FAILED,
+          processingLeaseUntil: null,
+          errorCode,
+          errorMessage: errorMessage.slice(0, 2000),
+          failedAt,
+          ...(response !== undefined ? { providerResponse: this.toJson(response) } : {}),
+          statusEvents: {
+            create: {
+              status: MessageStatus.FAILED,
+              createdAt: failedAt,
+              payload: this.toJson({ errorCode, errorMessage, response }),
+            },
           },
         },
-      },
+        select: {
+          id: true,
+          tenantId: true,
+          senderId: true,
+          conversationId: true,
+          providerMessageId: true,
+          type: true,
+          trafficClass: true,
+        },
+      });
+
+      if (failed.tenantId) {
+        await this.clientWebhookFanout?.enqueue(transaction, {
+          tenantId: failed.tenantId,
+          eventType: ClientWebhookEventType.MESSAGE_FAILED,
+          sourceEventKey: `message:${failed.id}:local-failed`,
+          occurredAt: failedAt,
+          data: {
+            messageId: failed.id,
+            providerMessageId: failed.providerMessageId,
+            senderId: failed.senderId,
+            conversationId: failed.conversationId,
+            type: failed.type,
+            trafficClass: failed.trafficClass,
+            errorCode,
+          },
+        });
+      }
     });
   }
 
