@@ -27,8 +27,8 @@ describe("isolated VPS test scaffold", () => {
     expect(compose).toContain('command: ["npm", "run", "prisma:deploy"]');
     expect(compose).toContain("target: runtime");
 
-    const migratePosition = deploy.indexOf('"\${compose[@]}" run --rm migrate');
-    const runtimePosition = deploy.indexOf('"\${compose[@]}" up -d api worker');
+    const migratePosition = deploy.indexOf('"${compose[@]}" run --rm migrate');
+    const runtimePosition = deploy.indexOf('"${compose[@]}" up -d api worker');
     expect(migratePosition).toBeGreaterThan(0);
     expect(runtimePosition).toBeGreaterThan(migratePosition);
   });
