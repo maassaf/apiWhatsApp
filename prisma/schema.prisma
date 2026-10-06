@@ -117,9 +117,10 @@ model Tenant {
   conversationNotes ConversationNote[]
   mediaAssets       MediaAsset[]
   cannedResponses        InboxCannedResponse[]
-  clientWebhookEndpoints       ClientWebhookEndpoint[]
-  clientWebhookDeliveries      ClientWebhookDelivery[]
-  clientWebhookSigningSecrets  ClientWebhookSigningSecret[]
+  clientWebhookEndpoints        ClientWebhookEndpoint[]
+  clientWebhookDeliveries       ClientWebhookDelivery[]
+  clientWebhookDeliveryAttempts ClientWebhookDeliveryAttempt[]
+  clientWebhookSigningSecrets   ClientWebhookSigningSecret[]
 }
 
 model ApiKey {
@@ -176,6 +177,7 @@ model ClientWebhookEndpoint {
   updatedAt        DateTime @updatedAt
   tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries       ClientWebhookDelivery[]
+  deliveryAttempts ClientWebhookDeliveryAttempt[]
   retiredSecrets   ClientWebhookSigningSecret[]
 
   @@unique([tenantId, name])
@@ -191,6 +193,7 @@ model ClientWebhookDelivery {
   payload              Json
   signingSecretVersion Int                   @default(1)
   attemptCount         Int                   @default(0)
+  redriveCount         Int                   @default(0)
   nextAttemptAt        DateTime              @default(now())
   processingLeaseUntil DateTime?
   deliveredAt          DateTime?
@@ -201,11 +204,42 @@ model ClientWebhookDelivery {
   updatedAt            DateTime              @updatedAt
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   endpoint             ClientWebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  attempts             ClientWebhookDeliveryAttempt[]
 
   @@unique([endpointId, eventType, sourceEventKey])
   @@index([deliveredAt, failedAt, nextAttemptAt, processingLeaseUntil, createdAt])
   @@index([tenantId, createdAt])
   @@index([endpointId, createdAt])
+}
+
+enum ClientWebhookDeliveryAttemptOutcome {
+  SUCCESS
+  RETRY_SCHEDULED
+  FAILED_TERMINAL
+}
+
+model ClientWebhookDeliveryAttempt {
+  id               String                              @id @default(uuid()) @db.Uuid
+  tenantId         String                              @db.Uuid
+  endpointId       String                              @db.Uuid
+  deliveryId       String                              @db.Uuid
+  redriveSequence  Int
+  attemptNumber    Int
+  outcome          ClientWebhookDeliveryAttemptOutcome
+  startedAt        DateTime
+  completedAt      DateTime
+  durationMs       Int
+  responseStatus   Int?
+  errorSummary     String?                             @db.VarChar(1000)
+  createdAt        DateTime                            @default(now())
+  tenant           Tenant                              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  endpoint         ClientWebhookEndpoint               @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  delivery         ClientWebhookDelivery               @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, redriveSequence, attemptNumber], map: "ClientWebhookAttempt_delivery_cycle_attempt_key")
+  @@index([tenantId, createdAt], map: "ClientWebhookAttempt_tenant_created_idx")
+  @@index([endpointId, createdAt], map: "ClientWebhookAttempt_endpoint_created_idx")
+  @@index([deliveryId, createdAt], map: "ClientWebhookAttempt_delivery_created_idx")
 }
 
 model ClientWebhookSigningSecret {
@@ -483,6 +517,7 @@ model Conversation {
   senderId                String                         @db.Uuid
   assignedAgentId         String?                        @db.Uuid
   status                  ConversationStatus             @default(OPEN)
+  lifecycleRevision       Int                            @default(1)
   priority                ConversationPriority           @default(NORMAL)
   unreadCount             Int                            @default(0)
   lastMessageAt           DateTime
