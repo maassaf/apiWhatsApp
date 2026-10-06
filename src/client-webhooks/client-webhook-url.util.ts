@@ -101,18 +101,40 @@ function isPublicIpv4(address: string): boolean {
 }
 
 function isPublicIpv6(address: string): boolean {
+  const mapped = mappedIpv4FromIpv6(address);
+  if (mapped) {
+    return isPublicIpv4(mapped);
+  }
+
   if (address === "::" || address === "::1") return false;
   if (address.startsWith("fc") || address.startsWith("fd")) return false;
   if (/^fe[89ab]/u.test(address)) return false;
   if (address.startsWith("ff")) return false;
   if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
 
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(address)?.[1];
-  if (mapped) {
-    return isPublicIpv4(mapped);
+  return true;
+}
+
+function mappedIpv4FromIpv6(address: string): string | undefined {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(address)?.[1];
+  if (dotted) {
+    return dotted;
   }
 
-  return true;
+  const hexadecimal =
+    /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(address);
+  if (!hexadecimal) {
+    return undefined;
+  }
+
+  const high = Number.parseInt(hexadecimal[1]!, 16);
+  const low = Number.parseInt(hexadecimal[2]!, 16);
+  return [
+    high >>> 8,
+    high & 0xff,
+    low >>> 8,
+    low & 0xff,
+  ].join(".");
 }
 
 function stripIpv6Brackets(value: string): string {
