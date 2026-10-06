@@ -52,6 +52,21 @@ export class ClientWebhooksController {
     return this.clientWebhooks.list(principal.tenantId);
   }
 
+  @Get(":id/health")
+  @RequireScopes(ApiScope.CLIENT_WEBHOOKS_READ)
+  @ApiOperation({
+    summary: "Get delivery-derived health evidence for one tenant webhook endpoint",
+  })
+  healthEvidence(
+    @CurrentPrincipal() principal: ApiPrincipal,
+    @Param("id", endpointIdPipe) id: string,
+  ) {
+    return this.clientWebhooks.healthEvidence(
+      principal.tenantId,
+      id,
+    );
+  }
+
   @Get(":id")
   @RequireScopes(ApiScope.CLIENT_WEBHOOKS_READ)
   @ApiOperation({ summary: "Get one tenant outbound webhook subscription" })
