@@ -289,6 +289,33 @@ describe("ClientWebhooksService", () => {
     );
   });
 
+  it("keeps an unrecovered terminal failure DEGRADED after the 24-hour counter expires", async () => {
+    queryRaw.mockResolvedValue([
+      {
+        id: endpoint.id,
+        active: true,
+        deliveriesTotal: 1,
+        pending: 0,
+        due: 0,
+        leased: 0,
+        delivered: 0,
+        failed: 1,
+        failed24h: 0,
+        lastDeliveredAt: null,
+        lastFailedAt: new Date("2026-10-04T01:05:00.000Z"),
+      },
+    ]);
+
+    await expect(
+      service.healthEvidence(principal.tenantId, endpoint.id),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        status: "DEGRADED",
+        failed24h: 0,
+      }),
+    );
+  });
+
   it("distinguishes inactive endpoints and active endpoints with no delivery evidence", async () => {
     queryRaw.mockResolvedValueOnce([
       {
