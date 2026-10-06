@@ -106,6 +106,70 @@ describe("ClientWebhookHttpService", () => {
     );
   });
 
+  it("bounds DNS resolution with a retryable transport timeout", async () => {
+    const internal = service as unknown as {
+      withTimeout<T>(
+        operation: Promise<T>,
+        timeoutMs: number,
+        message: string,
+      ): Promise<T>;
+    };
+
+    await expect(
+      internal.withTimeout(
+        new Promise<string[]>(() => undefined),
+        5,
+        "Client webhook DNS resolution timed out",
+      ),
+    ).rejects.toEqual(
+      expect.objectContaining<ClientWebhookHttpError>({
+        message: "Client webhook DNS resolution timed out",
+        retryable: true,
+      }),
+    );
+  });
+
+  it("passes only the remaining total timeout budget to the pinned request", async () => {
+    process.env.NODE_ENV = "production";
+    get.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "500" : undefined,
+    );
+
+    const internal = service as unknown as {
+      resolveAddresses(hostname: string): Promise<string[]>;
+      requestPinned(
+        url: URL,
+        originalHostname: string,
+        address: string,
+        body: string,
+        headers: Record<string, string>,
+        timeoutMs: number,
+      ): Promise<number>;
+    };
+    const resolveSpy = jest
+      .spyOn(internal, "resolveAddresses")
+      .mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return ["8.8.8.8"];
+      });
+    const requestSpy = jest
+      .spyOn(internal, "requestPinned")
+      .mockResolvedValue(204);
+
+    try {
+      await expect(
+        service.post("https://hooks.example.com/events", "{}", {}),
+      ).resolves.toBe(204);
+
+      const remaining = requestSpy.mock.calls[0]?.[5] as number;
+      expect(remaining).toBeGreaterThan(0);
+      expect(remaining).toBeLessThan(500);
+    } finally {
+      resolveSpy.mockRestore();
+      requestSpy.mockRestore();
+    }
+  });
+
   it("rejects an unsafe timeout configuration before opening a request", async () => {
     get.mockImplementation((name: string) =>
       name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "100" : undefined,
