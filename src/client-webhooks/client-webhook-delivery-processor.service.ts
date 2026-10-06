@@ -146,14 +146,11 @@ export class ClientWebhookDeliveryProcessorService
       });
 
       if (responseStatus >= 200 && responseStatus < 300) {
-        await this.prisma.clientWebhookDelivery.update({
-          where: { id: delivery.id },
-          data: {
-            deliveredAt: new Date(),
-            processingLeaseUntil: null,
-            responseStatus,
-            lastError: null,
-          },
+        await this.persistClaimedDelivery(delivery, {
+          deliveredAt: new Date(),
+          processingLeaseUntil: null,
+          responseStatus,
+          lastError: null,
         });
         return;
       }
@@ -192,15 +189,15 @@ export class ClientWebhookDeliveryProcessorService
   ): Promise<void> {
     const delayMs = this.retryDelayMs(delivery.id, delivery.attemptCount);
 
-    await this.prisma.clientWebhookDelivery.update({
-      where: { id: delivery.id },
-      data: {
-        nextAttemptAt: new Date(Date.now() + delayMs),
-        processingLeaseUntil: null,
-        responseStatus,
-        lastError: message.slice(0, 2000),
-      },
+    const persisted = await this.persistClaimedDelivery(delivery, {
+      nextAttemptAt: new Date(Date.now() + delayMs),
+      processingLeaseUntil: null,
+      responseStatus,
+      lastError: message.slice(0, 2000),
     });
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} scheduled retry in ${delayMs}ms`,
@@ -212,19 +209,50 @@ export class ClientWebhookDeliveryProcessorService
     message: string,
     responseStatus?: number,
   ): Promise<void> {
-    await this.prisma.clientWebhookDelivery.update({
-      where: { id: delivery.id },
-      data: {
-        failedAt: new Date(),
-        processingLeaseUntil: null,
-        responseStatus,
-        lastError: message.slice(0, 2000),
-      },
+    const persisted = await this.persistClaimedDelivery(delivery, {
+      failedAt: new Date(),
+      processingLeaseUntil: null,
+      responseStatus,
+      lastError: message.slice(0, 2000),
     });
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} failed terminally after attempt=${delivery.attemptCount}`,
     );
+  }
+
+  private async persistClaimedDelivery(
+    delivery: ClientWebhookDelivery,
+    data: Prisma.ClientWebhookDeliveryUpdateManyMutationInput,
+  ): Promise<boolean> {
+    if (!delivery.processingLeaseUntil) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} has no active lease; ignoring stale outcome`,
+      );
+      return false;
+    }
+
+    const updated = await this.prisma.clientWebhookDelivery.updateMany({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
+      data,
+    });
+
+    if (updated.count !== 1) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} lost its lease; ignoring stale outcome`,
+      );
+      return false;
+    }
+    return true;
   }
 
   private async claimDeliveries(
