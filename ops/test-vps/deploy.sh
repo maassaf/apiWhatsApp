@@ -45,6 +45,8 @@ set +a
 chmod 600 "$ENV_FILE"
 mkdir -p "$STATE_DIR"
 
+"$SCRIPT_DIR/preflight.sh"
+
 compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
 printf '[test-vps] revision=%s version=%s\n' "$APP_REVISION" "$APP_VERSION"
