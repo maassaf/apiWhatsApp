@@ -139,7 +139,11 @@ describe("isolated VPS test scaffold", () => {
     const verify = read("verify-candidate.sh");
 
     expect(preflight).toContain("PROJECT_MARKER");
-    expect(preflight).toContain("already exists without an apiWhatsApp test ownership marker");
+    expect(preflight).toContain("already has containers/volumes/network without an apiWhatsApp test ownership marker");
+    expect(preflight).toContain("${project_name}_postgres_data");
+    expect(preflight).toContain("${project_name}_redis_data");
+    expect(preflight).toContain("${project_name}_rabbitmq_data");
+    expect(preflight).toContain("${project_name}_default");
     expect(preflight).toContain("--project-name");
     expect(deploy).toContain('PROJECT_MARKER="$STATE_DIR/project-name"');
     expect(deploy).toContain('printf \'%s\\n\' "$project_name" > "$PROJECT_MARKER"');
