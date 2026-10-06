@@ -1,0 +1,83 @@
+import { readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+describe("isolated VPS test scaffold", () => {
+  const read = (relative: string) =>
+    readFileSync(new URL(`../ops/test-vps/${relative}`, import.meta.url), "utf8");
+
+  it("keeps dependency ports private and binds exposed test surfaces to loopback by default", () => {
+    const compose = read("compose.yaml");
+
+    expect(compose).not.toContain('"5432:5432"');
+    expect(compose).not.toContain('"6379:6379"');
+    expect(compose).not.toContain('"5672:5672"');
+    expect(compose).toContain(
+      '"${RABBITMQ_MANAGEMENT_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_MANAGEMENT_PORT:-15682}:15672"',
+    );
+    expect(compose).toContain(
+      '"${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-4310}:3000"',
+    );
+  });
+
+  it("uses a dedicated migration image and explicitly runs it before API/worker startup", () => {
+    const compose = read("compose.yaml");
+    const deploy = read("deploy.sh");
+
+    expect(compose).toContain("target: build");
+    expect(compose).toContain('command: ["npm", "run", "prisma:deploy"]');
+    expect(compose).toContain("target: runtime");
+
+    const migratePosition = deploy.indexOf('"\${compose[@]}" run --rm migrate');
+    const runtimePosition = deploy.indexOf('"\${compose[@]}" up -d api worker');
+    expect(migratePosition).toBeGreaterThan(0);
+    expect(runtimePosition).toBeGreaterThan(migratePosition);
+  });
+
+  it("never commits runtime secret values in the template", () => {
+    const env = read("runtime.env.example");
+    for (const key of [
+      "POSTGRES_PASSWORD",
+      "RABBITMQ_DEFAULT_PASS",
+      "API_KEY_HASH_SECRET",
+      "META_APP_SECRET",
+      "META_WEBHOOK_VERIFY_TOKEN",
+      "METRICS_BEARER_TOKEN",
+      "CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY",
+    ]) {
+      expect(env).toContain(`${key}=\n`);
+    }
+
+    const ignore = read(".gitignore");
+    expect(ignore).toContain("runtime.env");
+    expect(ignore).toContain("state/");
+  });
+
+  it("excludes runtime secrets and state from the Docker build context", () => {
+    const dockerignore = readFileSync(
+      new URL("../.dockerignore", import.meta.url),
+      "utf8",
+    );
+    expect(dockerignore).toContain("ops/test-vps/runtime.env");
+    expect(dockerignore).toContain("ops/test-vps/state");
+  });
+
+  it.each([
+    "deploy.sh",
+    "bootstrap-test-tenant.sh",
+    "down.sh",
+    "init-runtime-env.sh",
+  ])("keeps %s executable in git", (script) => {
+    const path = fileURLToPath(
+      new URL(`../ops/test-vps/${script}`, import.meta.url),
+    );
+    expect(statSync(path).mode & 0o111).not.toBe(0);
+  });
+
+  it("uses a credential-free source label rather than the raw git remote", () => {
+    const deploy = read("deploy.sh");
+    expect(deploy).toContain(
+      'APP_SOURCE_URL="https://github.com/netctc/apiWhatsApp"',
+    );
+    expect(deploy).not.toContain("git remote get-url origin");
+  });
+});
