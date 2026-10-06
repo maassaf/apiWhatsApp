@@ -1,0 +1,116 @@
+import { jest } from "@jest/globals";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import {
+  ClientWebhookHttpError,
+  ClientWebhookHttpService,
+} from "../src/client-webhooks/client-webhook-http.service.js";
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+}
+
+function close(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+}
+
+describe("ClientWebhookHttpService", () => {
+  const get = jest.fn();
+  const service = new ClientWebhookHttpService({ get } as never);
+  const originalNodeEnv = process.env.NODE_ENV;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.NODE_ENV = "test";
+    get.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "2000" : undefined,
+    );
+  });
+
+  afterEach(() => {
+    if (originalNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
+
+  it("posts the exact body to a DNS-pinned local test endpoint", async () => {
+    let receivedBody = "";
+    let receivedHost = "";
+    let receivedSignature = "";
+
+    const server = createServer((request, response) => {
+      receivedHost = request.headers.host ?? "";
+      receivedSignature =
+        String(request.headers["x-apiwhatsapp-signature"] ?? "");
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => {
+        receivedBody += chunk;
+      });
+      request.on("end", () => {
+        response.statusCode = 204;
+        response.end();
+      });
+    });
+
+    const port = await listen(server);
+    try {
+      const status = await service.post(
+        `http://127.0.0.1:${port}/events?source=test`,
+        '{"id":"evt_1"}',
+        {
+          "Content-Type": "application/json",
+          "X-ApiWhatsApp-Signature": "v1=abc",
+        },
+      );
+
+      expect(status).toBe(204);
+      expect(receivedBody).toBe('{"id":"evt_1"}');
+      expect(receivedHost).toBe(`127.0.0.1:${port}`);
+      expect(receivedSignature).toBe("v1=abc");
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("fails closed on literal private targets outside test mode", async () => {
+    process.env.NODE_ENV = "production";
+
+    await expect(
+      service.post("https://127.0.0.1/events", "{}", {}),
+    ).rejects.toEqual(
+      expect.objectContaining<ClientWebhookHttpError>({
+        retryable: false,
+      }),
+    );
+  });
+
+  it("rejects an unsafe timeout configuration before opening a request", async () => {
+    get.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "100" : undefined,
+    );
+
+    await expect(
+      service.post("http://127.0.0.1:65535/events", "{}", {}),
+    ).rejects.toThrow("must be between 500 and 60000");
+  });
+
+  it("marks DNS resolution failures as retryable", async () => {
+    await expect(
+      service.post("http://does-not-exist.invalid/events", "{}", {}),
+    ).rejects.toEqual(
+      expect.objectContaining<ClientWebhookHttpError>({
+        retryable: true,
+      }),
+    );
+  });
+});
