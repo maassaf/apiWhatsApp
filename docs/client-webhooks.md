@@ -46,6 +46,8 @@ A subscription must select at least one supported event.
 
 Conversation lifecycle events use a persisted `lifecycleRevision` to make transitions idempotent. Initial creation emits `conversation.opened` at revision 1. Resolving a conversation increments the revision and emits `conversation.resolved`; reopening a resolved conversation increments it again and emits `conversation.opened`. Repeated inbound/outbound activity while the conversation remains active does not emit another opened event.
 
+Message status lifecycle events are emitted only when the persisted message state actually advances. Repeated provider notifications for the already-current SENT, DELIVERED, READ, or FAILED state remain in provider status audit history but do not create another client-webhook lifecycle event.
+
 Campaign lifecycle events are emitted only when the durable campaign state transition succeeds. `campaign.started` is emitted once when a campaign first becomes RUNNING, whether immediately, by scheduled promotion, or by first resume. `campaign.completed`, `campaign.cancelled`, and `campaign.failed` use stable logical source-event keys so a repeated operation cannot create a second logical event. Pause/resume after a campaign has already started does not emit another started event.
 
 ## Signing contract
