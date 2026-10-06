@@ -128,15 +128,12 @@ export class ClientWebhookHttpService {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      let absoluteTimer: NodeJS.Timeout | undefined;
       const finish = (callback: () => void) => {
         if (settled) {
           return;
         }
         settled = true;
-        if (absoluteTimer) {
-          clearTimeout(absoluteTimer);
-        }
+        clearTimeout(absoluteTimer);
         callback();
       };
 
@@ -165,12 +162,12 @@ export class ClientWebhookHttpService {
         },
         (response) => {
           const status = response.statusCode ?? 0;
-          response.resume();
+          response.destroy();
           finish(() => resolve(status));
         },
       );
 
-      absoluteTimer = setTimeout(() => {
+      const absoluteTimer = setTimeout(() => {
         request.destroy(
           new ClientWebhookHttpError(
             "Client webhook request timed out",
