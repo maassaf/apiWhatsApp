@@ -1,8 +1,16 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsInt, Max, Min } from "class-validator";
+import { IsInt, IsOptional, IsUUID, Max, Min } from "class-validator";
 
 export class ListClientWebhookAttemptsQueryDto {
+  @ApiPropertyOptional({
+    description: "Attempt UUID from the previous page",
+    format: "uuid",
+  })
+  @IsOptional()
+  @IsUUID("4")
+  cursor?: string;
+
   @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 50 })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === "string" && /^[1-9][0-9]{0,2}$/.test(value)
