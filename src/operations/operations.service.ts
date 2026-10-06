@@ -230,10 +230,19 @@ export class OperationsService {
             )
           ))::int AS "oldestPendingAgeSeconds",
           MAX(d."deliveredAt") AS "lastDeliveredAt",
-          MAX(d."failedAt") AS "lastFailedAt",
-          COUNT(DISTINCT d."endpointId") FILTER (
-            WHERE d."failedAt" >= NOW() - INTERVAL '24 hours'
-          )::int AS "endpointsWithFailures24h"
+          (
+            SELECT MAX(a."completedAt")
+            FROM "ClientWebhookDeliveryAttempt" AS a
+            WHERE a."tenantId" = ${tenantId}::uuid
+              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+          ) AS "lastFailedAt",
+          (
+            SELECT COUNT(DISTINCT a."endpointId")::int
+            FROM "ClientWebhookDeliveryAttempt" AS a
+            WHERE a."tenantId" = ${tenantId}::uuid
+              AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+              AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+          ) AS "endpointsWithFailures24h"
         FROM "ClientWebhookDelivery" AS d
         WHERE d."tenantId" = ${tenantId}::uuid
       `),
