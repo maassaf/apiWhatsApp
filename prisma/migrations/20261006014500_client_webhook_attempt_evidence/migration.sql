@@ -8,7 +8,7 @@ ALTER TABLE "ClientWebhookDelivery"
 ADD COLUMN "redriveCount" INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE "ClientWebhookDeliveryAttempt" (
-  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "id" UUID NOT NULL,
   "tenantId" UUID NOT NULL,
   "endpointId" UUID NOT NULL,
   "deliveryId" UUID NOT NULL,
