@@ -7,6 +7,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/compose.yaml"
 ENV_FILE="$SCRIPT_DIR/runtime.env"
 STATE_DIR="$SCRIPT_DIR/state"
+PROJECT_MARKER="$STATE_DIR/project-name"
 
 fail() {
   printf '[test-vps] ERROR: %s\n' "$*" >&2
@@ -55,7 +56,15 @@ post_verify_revision="$(git rev-parse HEAD)"
 verified_revision="$(cat "$STATE_DIR/verified-revision")"
 [[ "$verified_revision" == "$APP_REVISION" ]] || fail "verified candidate revision does not match deployment revision"
 
-compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+project_name="${APIWHATSAPP_TEST_PROJECT:-apiwhatsapp-test}"
+if [[ -f "$PROJECT_MARKER" ]]; then
+  recorded_project="$(cat "$PROJECT_MARKER")"
+  [[ "$recorded_project" == "$project_name" ]] || fail "Configured Compose project does not match the recorded apiWhatsApp test project"
+else
+  printf '%s\n' "$project_name" > "$PROJECT_MARKER"
+fi
+
+compose=(docker compose --project-name "$project_name" --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
 printf '[test-vps] revision=%s version=%s\n' "$APP_REVISION" "$APP_VERSION"
 "${compose[@]}" config --quiet
