@@ -49,6 +49,9 @@ mkdir -p "$STATE_DIR"
 
 printf '[test-vps] verifying exact candidate before persistent test startup\n'
 "$SCRIPT_DIR/verify-candidate.sh"
+post_verify_revision="$(git rev-parse HEAD)"
+[[ "$post_verify_revision" == "$APP_REVISION" ]] || fail "Repository HEAD changed after candidate verification"
+[[ -z "$(git status --porcelain)" ]] || fail "Repository became dirty after candidate verification"
 verified_revision="$(cat "$STATE_DIR/verified-revision")"
 [[ "$verified_revision" == "$APP_REVISION" ]] || fail "verified candidate revision does not match deployment revision"
 
