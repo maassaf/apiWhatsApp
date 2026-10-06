@@ -47,13 +47,18 @@ mkdir -p "$STATE_DIR"
 
 "$SCRIPT_DIR/preflight.sh"
 
+printf '[test-vps] verifying exact candidate before persistent test startup\n'
+"$SCRIPT_DIR/verify-candidate.sh"
+verified_revision="$(cat "$STATE_DIR/verified-revision")"
+[[ "$verified_revision" == "$APP_REVISION" ]] || fail "verified candidate revision does not match deployment revision"
+
 compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
 printf '[test-vps] revision=%s version=%s\n' "$APP_REVISION" "$APP_VERSION"
 "${compose[@]}" config --quiet
 
-printf '[test-vps] building migration and runtime images\n'
-"${compose[@]}" build --pull migrate api
+printf '[test-vps] building migration image; runtime image was already built and certified by candidate verification\n'
+"${compose[@]}" build --pull migrate
 
 printf '[test-vps] starting dependencies\n'
 "${compose[@]}" up -d postgres redis rabbitmq
