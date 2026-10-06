@@ -115,7 +115,6 @@ describe("client webhook URL security", () => {
     "2001:4860:4860::8888",
     "::ffff:8.8.8.8",
     "::ffff:808:808",
-    "2001:4860:4860::8888",
     "3fff:1000::1",
   ])("classifies %s as public", (address) => {
     expect(isPublicWebhookAddress(address)).toBe(true);
