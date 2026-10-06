@@ -126,6 +126,19 @@ describe("production configuration validator", () => {
     expect(message).not.toContain("not-a-valid-secret-value");
   });
 
+  it("validates the optional tenant client-webhook endpoint cap on the API profile", () => {
+    const invalid = apiProductionConfig();
+    invalid.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "101";
+
+    expect(errorMessage(() => validateApiProductionConfig(invalid))).toContain(
+      "CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT: must be an integer between 1 and 100",
+    );
+
+    const valid = apiProductionConfig();
+    valid.CLIENT_WEBHOOK_MAX_ENDPOINTS_PER_TENANT = "50";
+    expect(validateApiProductionConfig(valid)).toBe(valid);
+  });
+
   it("validates bounded client webhook worker controls", () => {
     const config = sharedProductionConfig();
     config.CLIENT_WEBHOOK_HTTP_TIMEOUT_MS = "499";
