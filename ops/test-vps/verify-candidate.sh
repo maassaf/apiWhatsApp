@@ -36,6 +36,9 @@ available_memory_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo
 (( free_disk_mb >= min_disk_mb )) || fail "Free disk ${free_disk_mb}MB is below verification requirement ${min_disk_mb}MB"
 (( available_memory_mb >= min_memory_mb )) || fail "Available memory ${available_memory_mb}MB is below verification requirement ${min_memory_mb}MB"
 
+mkdir -p "$STATE_DIR"
+rm -f "$STATE_DIR/verified-revision" "$STATE_DIR/verified-version"
+
 VERIFY_PROJECT="${APIWHATSAPP_VERIFY_PROJECT:-apiwhatsapp-test-verify}"
 VERIFY_BUILD_IMAGE="apiwhatsapp-verify-build:${APP_REVISION}"
 VERIFY_RUNTIME_AUDIT_IMAGE="apiwhatsapp-verify-runtime-audit:${APP_REVISION}"
@@ -97,9 +100,8 @@ docker build --pull   --build-arg "APP_VERSION=$APP_VERSION"   --build-arg "APP_
 
 "$REPO_ROOT/scripts/docker-production-config-smoke.sh"   "$RUNTIME_IMAGE"   "$APP_VERSION"   "$APP_REVISION"   "$APP_SOURCE_URL"
 
-verified=1
-mkdir -p "$STATE_DIR"
 printf '%s\n' "$APP_REVISION" > "$STATE_DIR/verified-revision"
 printf '%s\n' "$APP_VERSION" > "$STATE_DIR/verified-version"
+verified=1
 
 printf '[test-vps-verify] PASS revision=%s runtime_image=%s\n' "$APP_REVISION" "$RUNTIME_IMAGE"
