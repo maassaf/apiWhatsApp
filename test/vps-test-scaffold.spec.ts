@@ -132,6 +132,21 @@ describe("isolated VPS test scaffold", () => {
     expect(persistentBuild).toBeGreaterThan(finalCleanCheck);
   });
 
+  it("protects persistent Compose ownership and isolates verifier projects by SHA", () => {
+    const preflight = read("preflight.sh");
+    const deploy = read("deploy.sh");
+    const down = read("down.sh");
+    const verify = read("verify-candidate.sh");
+
+    expect(preflight).toContain("PROJECT_MARKER");
+    expect(preflight).toContain("already exists without an apiWhatsApp test ownership marker");
+    expect(preflight).toContain("--project-name");
+    expect(deploy).toContain('PROJECT_MARKER="$STATE_DIR/project-name"');
+    expect(deploy).toContain('printf \'%s\\n\' "$project_name" > "$PROJECT_MARKER"');
+    expect(down).toContain("Missing project ownership marker; refusing to operate");
+    expect(down).toContain("Configured Compose project does not match");
+    expect(verify).toContain("apiwhatsapp-test-verify-${APP_REVISION:0:12}");
+  });
   it("runs candidate gates in an ephemeral no-host-port verifier before deployment", () => {
     const verify = read("verify-candidate.sh");
     const compose = read("compose.verify.yaml");
