@@ -68,6 +68,7 @@ describe("isolated VPS test scaffold", () => {
     "init-runtime-env.sh",
     "certify.sh",
     "preflight.sh",
+    "verify-candidate.sh",
   ])("keeps %s executable in git", (script) => {
     const path = fileURLToPath(
       new URL(`../ops/test-vps/${script}`, import.meta.url),
@@ -84,7 +85,8 @@ describe("isolated VPS test scaffold", () => {
     const preflightPosition = deploy.indexOf('"$SCRIPT_DIR/preflight.sh"');
     const buildPosition = deploy.indexOf('"\${compose[@]}" build --pull migrate api');
     expect(preflightPosition).toBeGreaterThan(0);
-    expect(buildPosition).toBeGreaterThan(preflightPosition);
+    expect(verifyPosition).toBeGreaterThan(preflightPosition);
+    expect(buildPosition).toBeGreaterThan(verifyPosition);
 
     expect(preflight).toContain("TEST_VPS_MIN_FREE_DISK_MB");
     expect(preflight).toContain("TEST_VPS_MIN_AVAILABLE_MEMORY_MB");
@@ -93,6 +95,48 @@ describe("isolated VPS test scaffold", () => {
     expect(compose).toContain('cpus: "');
     expect(env).toContain("API_MEMORY_LIMIT=1g");
     expect(env).toContain("WORKER_MEMORY_LIMIT=1g");
+  });
+
+  it("runs candidate gates in an ephemeral no-host-port verifier before deployment", () => {
+    const verify = read("verify-candidate.sh");
+    const compose = read("compose.verify.yaml");
+    const deploy = read("deploy.sh");
+
+    expect(compose).not.toContain("ports:");
+    expect(compose).not.toContain("volumes:");
+    expect(compose).toContain("tmpfs:");
+    expect(compose).toContain(
+      'image: ${VERIFY_BUILD_IMAGE:?VERIFY_BUILD_IMAGE is required}',
+    );
+
+    for (const gate of [
+      "gate=build",
+      "gate=lint-unit",
+      "gate=runtime-security",
+      "gate=dependency-security",
+      "gate=integration",
+      "gate=production-image",
+    ]) {
+      expect(verify).toContain(gate);
+    }
+
+    expect(verify).toContain("npm run lint && npm test");
+    expect(verify).toContain(
+      "npm ci --omit=dev --omit=peer --omit=optional --ignore-scripts",
+    );
+    expect(verify).toContain(
+      "npm ci --include=dev --include=peer --include=optional --ignore-scripts",
+    );
+    expect(verify).toContain("npm run prisma:deploy && npm run test:integration:ci");
+    expect(verify).toContain("docker-production-config-smoke.sh");
+    expect(verify).toContain("down --volumes --remove-orphans");
+
+    const verifyPosition = deploy.indexOf('"$SCRIPT_DIR/verify-candidate.sh"');
+    const dependencyStartPosition = deploy.indexOf(
+      '"${compose[@]}" up -d postgres redis rabbitmq',
+    );
+    expect(verifyPosition).toBeGreaterThan(0);
+    expect(dependencyStartPosition).toBeGreaterThan(verifyPosition);
   });
 
   it("keeps certification API keys ephemeral and out of repository state", () => {
