@@ -67,11 +67,32 @@ describe("isolated VPS test scaffold", () => {
     "down.sh",
     "init-runtime-env.sh",
     "certify.sh",
+    "preflight.sh",
   ])("keeps %s executable in git", (script) => {
     const path = fileURLToPath(
       new URL(`../ops/test-vps/${script}`, import.meta.url),
     );
     expect(statSync(path).mode & 0o111).not.toBe(0);
+  });
+
+  it("runs host preflight before image build and applies container resource ceilings", () => {
+    const deploy = read("deploy.sh");
+    const compose = read("compose.yaml");
+    const env = read("runtime.env.example");
+    const preflight = read("preflight.sh");
+
+    const preflightPosition = deploy.indexOf('"$SCRIPT_DIR/preflight.sh"');
+    const buildPosition = deploy.indexOf('"\${compose[@]}" build --pull migrate api');
+    expect(preflightPosition).toBeGreaterThan(0);
+    expect(buildPosition).toBeGreaterThan(preflightPosition);
+
+    expect(preflight).toContain("TEST_VPS_MIN_FREE_DISK_MB");
+    expect(preflight).toContain("TEST_VPS_MIN_AVAILABLE_MEMORY_MB");
+    expect(preflight).toContain("Host TCP port $port is already in use");
+    expect(compose).toContain("mem_limit:");
+    expect(compose).toContain('cpus: "');
+    expect(env).toContain("API_MEMORY_LIMIT=1g");
+    expect(env).toContain("WORKER_MEMORY_LIMIT=1g");
   });
 
   it("keeps certification API keys ephemeral and out of repository state", () => {
