@@ -266,6 +266,20 @@ function validateWorkerProductionConfigOnly(
   validateInteger(config, issues, "CLIENT_WEBHOOK_PROCESSOR_BATCH_SIZE", 1, 500);
   validateInteger(config, issues, "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS", 5000, 600000);
   validateInteger(config, issues, "CLIENT_WEBHOOK_MAX_ATTEMPTS", 1, 50);
+
+  const httpTimeoutMs = Number(text(config, "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS") || 10000);
+  const leaseMs = Number(text(config, "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS") || 30000);
+  if (
+    Number.isFinite(httpTimeoutMs)
+    && Number.isFinite(leaseMs)
+    && leaseMs <= httpTimeoutMs
+  ) {
+    issue(
+      issues,
+      "CLIENT_WEBHOOK_PROCESSOR_LEASE_MS",
+      "must be greater than CLIENT_WEBHOOK_HTTP_TIMEOUT_MS to prevent concurrent duplicate delivery",
+    );
+  }
 }
 
 function validateApiProductionConfigOnly(config: EnvironmentConfig, issues: ValidationIssue[]): void {
