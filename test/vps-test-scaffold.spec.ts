@@ -47,6 +47,15 @@ describe("isolated VPS test scaffold", () => {
     expect(ignore).toContain("state/");
   });
 
+  it("excludes runtime secrets and state from the Docker build context", () => {
+    const dockerignore = readFileSync(
+      new URL("../.dockerignore", import.meta.url),
+      "utf8",
+    );
+    expect(dockerignore).toContain("ops/test-vps/runtime.env");
+    expect(dockerignore).toContain("ops/test-vps/state");
+  });
+
   it.each([
     "deploy.sh",
     "bootstrap-test-tenant.sh",
