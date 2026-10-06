@@ -12,7 +12,7 @@ fail() {
   exit 1
 }
 
-for command in git docker df awk; do
+for command in git docker df awk timeout sed grep; do
   command -v "$command" >/dev/null 2>&1 || fail "$command is required"
 done
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required"
@@ -42,12 +42,16 @@ VERIFY_RUNTIME_AUDIT_IMAGE="apiwhatsapp-verify-runtime-audit:${APP_REVISION}"
 VERIFY_FULL_AUDIT_IMAGE="apiwhatsapp-verify-full-audit:${APP_REVISION}"
 RUNTIME_IMAGE="apiwhatsapp-test:${APP_REVISION}"
 export VERIFY_BUILD_IMAGE
+verified=0
 
 compose=(docker compose --project-name "$VERIFY_PROJECT" -f "$VERIFY_COMPOSE")
 
 cleanup() {
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   docker image rm "$VERIFY_RUNTIME_AUDIT_IMAGE" "$VERIFY_FULL_AUDIT_IMAGE" "$VERIFY_BUILD_IMAGE" >/dev/null 2>&1 || true
+  if [[ "$verified" != "1" ]]; then
+    docker image rm "$RUNTIME_IMAGE" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
@@ -93,6 +97,7 @@ docker build --pull   --build-arg "APP_VERSION=$APP_VERSION"   --build-arg "APP_
 
 "$REPO_ROOT/scripts/docker-production-config-smoke.sh"   "$RUNTIME_IMAGE"   "$APP_VERSION"   "$APP_REVISION"   "$APP_SOURCE_URL"
 
+verified=1
 mkdir -p "$STATE_DIR"
 printf '%s\n' "$APP_REVISION" > "$STATE_DIR/verified-revision"
 printf '%s\n' "$APP_VERSION" > "$STATE_DIR/verified-version"
