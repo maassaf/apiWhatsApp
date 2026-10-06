@@ -26,7 +26,7 @@ APP_REVISION="$(git rev-parse HEAD)"
 [[ "$APP_REVISION" =~ ^[0-9a-f]{40}$ ]] || fail "Expected an exact lowercase 40-character Git revision"
 APP_VERSION="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n 1)"
 [[ -n "$APP_VERSION" ]] || fail "Could not read package version"
-APP_SOURCE_URL="$(git remote get-url origin 2>/dev/null || true)"
+APP_SOURCE_URL="https://github.com/netctc/apiWhatsApp"
 
 export APP_REVISION APP_VERSION APP_SOURCE_URL
 set -a
