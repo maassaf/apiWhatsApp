@@ -66,6 +66,20 @@ After the bootstrap-scope alignment change is integrated:
 
 The command prints the raw API key **once**. Store it securely; it is not written to `runtime.env` or repository state.
 
+## Run production-readiness certification
+
+After bootstrapping the test tenant, keep the one-time API key only in the shell environment:
+
+```bash
+export CERTIFICATION_API_KEY='wapi_...'
+./ops/test-vps/certify.sh
+unset CERTIFICATION_API_KEY
+```
+
+The helper runs the repository's read-only certification runner from the migration/build image against `http://api:3000` on the internal Compose network. It verifies the exact package version and 40-character deployed Git revision, dependency readiness, outbox gates, and—once #178 is integrated—strict client-webhook backlog/failure gates.
+
+The API key is passed as an environment variable to the one-shot container and is not written to `runtime.env`, state files, image labels, or certification output.
+
 ## Stop or destroy
 
 Preserve data:
