@@ -151,6 +151,42 @@ describe("WebhookStatusService", () => {
     );
   });
 
+  it.each([
+    ["sent", MessageStatus.SENT],
+    ["delivered", MessageStatus.DELIVERED],
+    ["read", MessageStatus.READ],
+    ["failed", MessageStatus.FAILED],
+  ] as const)(
+    "records but does not reapply duplicate %s provider status",
+    async (providerStatus, persistedStatus) => {
+      queryRaw.mockResolvedValue([
+        {
+          id: "2ad81c5f-a383-431e-92f2-bc16593a3654",
+          status: persistedStatus,
+          tenantId: "123e4567-e89b-12d3-a456-426614174000",
+        },
+      ]);
+
+      await service.processWebhookEvent(
+        "abf6e6dd-8b7d-4639-87d2-c0f9ff08bb5f",
+        deliveryPayload("wamid.duplicate", providerStatus, "1700000099"),
+      );
+
+      expect(statusEventCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          status: persistedStatus,
+          createdAt: new Date(1700000099 * 1000),
+        }),
+      });
+      expect(messageUpdate).not.toHaveBeenCalled();
+      expect(fanoutEnqueue).not.toHaveBeenCalled();
+      expect(webhookUpdate).toHaveBeenCalledWith({
+        where: { id: "abf6e6dd-8b7d-4639-87d2-c0f9ff08bb5f" },
+        data: expect.objectContaining({ processed: true }),
+      });
+    },
+  );
+
   it("marks an event processed when the provider message is unknown", async () => {
     queryRaw.mockResolvedValue([]);
 
