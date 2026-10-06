@@ -89,6 +89,15 @@ Required scope: client_webhooks:read
 
 Supported filters are bounded to delivery state, endpoint, event type, cursor and page size. States are `PENDING`, `PROCESSING`, `DELIVERED`, and `FAILED`.
 
+Every outbound attempt also produces immutable evidence:
+
+```text
+GET /api/v1/client-webhook-deliveries/{deliveryId}/attempts
+Required scope: client_webhooks:read
+```
+
+Attempt evidence records the redrive cycle, attempt number, outcome (`SUCCESS`, `RETRY_SCHEDULED`, or `FAILED_TERMINAL`), timestamps, duration, HTTP status when available, and a bounded error summary. It never stores the raw webhook payload, response body, request headers, endpoint secret, or encrypted secret fields. History is retained across redrive operations; redrive starts a new cycle instead of deleting prior evidence.
+
 Terminal failures can be explicitly redriven:
 
 ```text
@@ -96,4 +105,4 @@ POST /api/v1/client-webhook-deliveries/{deliveryId}/redrive
 Required scope: client_webhooks:write
 ```
 
-Redrive is accepted only for a tenant-owned terminally failed row. It atomically clears terminal/retry state, resets the attempt count, and makes the row immediately claimable again. Concurrent or stale redrive attempts fail with a conflict rather than silently widening state. The mutation is audited with endpoint/event/previous-attempt metadata only; raw payload and signing material are never copied into audit rows.
+Redrive is accepted only for a tenant-owned terminally failed row. It atomically clears terminal/retry state, resets the attempt count, increments the durable redrive cycle, and makes the row immediately claimable again. Concurrent or stale redrive attempts fail with a conflict rather than silently widening state. The mutation is audited with endpoint/event/previous-attempt metadata only; raw payload and signing material are never copied into audit rows.
