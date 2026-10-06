@@ -1,4 +1,6 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import { MessageStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 
@@ -23,7 +25,10 @@ const STATUS_RANK: Partial<Record<MessageStatus, number>> = {
 export class WebhookStatusService {
   private readonly logger = new Logger(WebhookStatusService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly clientWebhookFanout?: ClientWebhookFanoutService,
+  ) {}
 
   async processWebhookEvent(eventId: string, payload: unknown): Promise<void> {
     const statuses = this.extractStatuses(payload);
@@ -53,8 +58,12 @@ export class WebhookStatusService {
     const error = this.extractError(providerStatus.errors);
 
     await this.prisma.$transaction(async (transaction) => {
-      const rows = await transaction.$queryRaw<Array<{ id: string; status: MessageStatus }>>(Prisma.sql`
-        SELECT "id", "status"
+      const rows = await transaction.$queryRaw<Array<{
+        id: string;
+        status: MessageStatus;
+        tenantId: string | null;
+      }>>(Prisma.sql`
+        SELECT "id", "status", "tenantId"
         FROM "Message"
         WHERE "providerMessageId" = ${providerStatus.id}
         FOR UPDATE
@@ -95,6 +104,24 @@ export class WebhookStatusService {
             : {}),
         },
       });
+
+      const clientEventType = this.clientEventType(targetStatus);
+      if (clientEventType && message.tenantId) {
+        const providerEventTimestamp =
+          providerStatus.timestamp ?? String(Math.floor(eventTimestamp.getTime() / 1000));
+        await this.clientWebhookFanout?.enqueue(transaction, {
+          tenantId: message.tenantId,
+          eventType: clientEventType,
+          sourceEventKey: `${providerStatus.id}:${targetStatus}:${providerEventTimestamp}`,
+          occurredAt: eventTimestamp,
+          data: {
+            messageId: message.id,
+            providerMessageId: providerStatus.id,
+            status: targetStatus,
+            ...(error.code ? { errorCode: error.code } : {}),
+          },
+        });
+      }
     });
   }
 
@@ -161,6 +188,21 @@ export class WebhookStatusService {
     }
 
     return statuses;
+  }
+
+  private clientEventType(status: MessageStatus): ClientWebhookEventType | undefined {
+    switch (status) {
+      case MessageStatus.SENT:
+        return ClientWebhookEventType.MESSAGE_SENT;
+      case MessageStatus.DELIVERED:
+        return ClientWebhookEventType.MESSAGE_DELIVERED;
+      case MessageStatus.READ:
+        return ClientWebhookEventType.MESSAGE_READ;
+      case MessageStatus.FAILED:
+        return ClientWebhookEventType.MESSAGE_FAILED;
+      default:
+        return undefined;
+    }
   }
 
   private mapStatus(status: string): MessageStatus | undefined {

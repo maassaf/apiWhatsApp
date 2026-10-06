@@ -1,4 +1,6 @@
 import { Injectable, Optional } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import { normalizePhoneNumber } from "../contacts/phone.util.js";
 import { MessageDirection, MessageStatus, MessageType, Prisma } from "../generated/prisma/client.js";
 import { InboxRealtimeService } from "../inbox-events/inbox-realtime.service.js";
@@ -21,6 +23,7 @@ export class InboundMessageService {
     private readonly phoneNumbers: PhoneNumbersService,
     private readonly realtime: InboxRealtimeService,
     @Optional() private readonly conversationActivity?: ConversationActivityService,
+    @Optional() private readonly clientWebhookFanout?: ClientWebhookFanoutService,
   ) {}
 
   async process(payload: unknown): Promise<void> {
@@ -110,13 +113,14 @@ export class InboundMessageService {
           occurredAt: inboundAt,
         });
 
-        return transaction.message.create({
+        const messageType = this.mapMessageType(message.type);
+        const created = await transaction.message.create({
           data: {
             tenantId,
             senderId,
             ...(conversationId ? { conversationId } : {}),
             direction: MessageDirection.INBOUND,
-            type: this.mapMessageType(message.type),
+            type: messageType,
             status: MessageStatus.RECEIVED,
             from,
             to: displayPhoneNumber,
@@ -133,6 +137,23 @@ export class InboundMessageService {
           },
           select: { id: true, conversationId: true },
         });
+
+        await this.clientWebhookFanout?.enqueue(transaction, {
+          tenantId,
+          eventType: ClientWebhookEventType.MESSAGE_RECEIVED,
+          sourceEventKey: message.id,
+          occurredAt: inboundAt,
+          data: {
+            messageId: created.id,
+            providerMessageId: message.id,
+            contactId: contact.id,
+            senderId,
+            conversationId: created.conversationId,
+            type: messageType,
+          },
+        });
+
+        return created;
       });
 
       if (persisted?.conversationId) {
