@@ -158,6 +158,38 @@ describe("ClientWebhookHttpService", () => {
     }
   });
 
+  it("enforces the absolute transport deadline even while the server sends informational traffic", async () => {
+    get.mockImplementation((name: string) =>
+      name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "500" : undefined,
+    );
+
+    const server = createServer((request, response) => {
+      request.resume();
+      const timer = setInterval(() => {
+        response.writeProcessing();
+      }, 50);
+      timer.unref();
+      response.on("close", () => clearInterval(timer));
+    });
+
+    const port = await listen(server);
+    const startedAt = Date.now();
+    try {
+      await expect(
+        service.post(`http://127.0.0.1:${port}/events`, "{}", {}),
+      ).rejects.toEqual(
+        expect.objectContaining<ClientWebhookHttpError>({
+          message: "Client webhook request timed out",
+          retryable: true,
+        }),
+      );
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(450);
+      expect(Date.now() - startedAt).toBeLessThan(1500);
+    } finally {
+      await close(server);
+    }
+  });
+
   it("rejects an unsafe timeout configuration before opening a request", async () => {
     get.mockImplementation((name: string) =>
       name === "CLIENT_WEBHOOK_HTTP_TIMEOUT_MS" ? "100" : undefined,
