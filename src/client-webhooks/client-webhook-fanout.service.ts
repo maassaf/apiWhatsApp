@@ -25,7 +25,7 @@ export class ClientWebhookFanoutService {
         active: true,
         events: { has: input.eventType },
       },
-      select: { id: true },
+      select: { id: true, secretVersion: true },
     });
 
     if (endpoints.length === 0) {
@@ -46,6 +46,7 @@ export class ClientWebhookFanoutService {
         eventType: input.eventType,
         sourceEventKey: input.sourceEventKey,
         payload: this.toJson(envelope),
+        signingSecretVersion: endpoint.secretVersion,
       })),
       skipDuplicates: true,
     });
