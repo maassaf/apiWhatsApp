@@ -165,7 +165,7 @@ export class ClientWebhookHttpService {
         },
         (response) => {
           const status = response.statusCode ?? 0;
-          response.destroy();
+          response.resume();
           finish(() => resolve(status));
         },
       );
