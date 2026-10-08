@@ -239,7 +239,7 @@ jobs:
 
       - name: Upload external capacity artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: external-capacity-${{ github.run_id }}
           path: external-capacity-artifacts/

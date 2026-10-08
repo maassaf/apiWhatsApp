@@ -353,7 +353,7 @@ jobs:
           sha256sum -c release-publication.sha256
 
       - name: Upload release publication evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: api-whatsapp-release-publication-${{ steps.identity.outputs.tag }}-${{ inputs.approval_run_id }}
           path: release-publication-artifacts/
