@@ -108,6 +108,17 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Configure service endpoints for Forgejo runner
+        shell: bash
+        run: |
+          if [ -n "${FORGEJO_SERVER_URL:-}" ]; then
+            {
+              echo "DATABASE_URL=postgresql://postgres:postgres@postgres:5432/api_whatsapp_capacity?schema=public"
+              echo "REDIS_URL=redis://redis:6379"
+              echo "RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Resolve capacity profile
         env:
           INPUT_PROFILE_NAME: ${{ inputs.profile_name }}
