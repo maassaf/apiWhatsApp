@@ -85,6 +85,7 @@ jobs:
       CAPACITY_ACCEPT_P99_MS: "5000"
       CAPACITY_MAX_ERROR_RATE: "0"
       CAPACITY_DRAIN_MAX_MS: "45000"
+      NODE_OPTIONS: "--max-old-space-size=2304"
 
     services:
       postgres:
@@ -150,6 +151,9 @@ jobs:
 
       - name: Apply production migrations
         run: npm run prisma:deploy
+
+      - name: Build application for worker-process integration tests
+        run: npm run build
 
       - name: Run real integration and load smoke tests
         run: npm run test:integration:ci
