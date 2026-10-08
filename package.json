@@ -83,6 +83,7 @@
     "prisma": {
       "mysql2": "3.23.1"
     },
-    "proxy-addr": "2.0.8"
+    "proxy-addr": "2.0.8",
+    "handlebars": "4.7.10"
   }
 }
