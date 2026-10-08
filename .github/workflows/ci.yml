@@ -159,7 +159,7 @@ jobs:
         run: npm run test:integration:ci
 
   docker-build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'docker-builder' }}
     timeout-minutes: 20
     needs: [build, runtime-security, dependency-security, integration]
 
