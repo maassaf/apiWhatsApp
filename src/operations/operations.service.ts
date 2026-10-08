@@ -27,6 +27,22 @@ interface MediaAssetOperationsRow {
   expiringWithin24Hours: number;
 }
 
+interface ClientWebhookOperationsRow {
+  endpointsTotal: number;
+  activeEndpoints: number;
+  deliveriesTotal: number;
+  pending: number;
+  due: number;
+  leased: number;
+  delivered: number;
+  failed: number;
+  withErrors: number;
+  oldestPendingAgeSeconds: number | null;
+  lastDeliveredAt: Date | null;
+  lastFailedAt: Date | null;
+  endpointsWithFailures24h: number;
+}
+
 interface InboxResponseSlaOperationsRow {
   waitingForResponse: number;
   overdueUnescalated: number;
@@ -61,6 +77,21 @@ export interface OperationsSnapshot {
     retainedBytes: number;
     expiringWithin24Hours: number;
   };
+  clientWebhooks: {
+    endpointsTotal: number;
+    activeEndpoints: number;
+    deliveriesTotal: number;
+    pending: number;
+    due: number;
+    leased: number;
+    delivered: number;
+    failed: number;
+    withErrors: number;
+    oldestPendingAgeSeconds: number | null;
+    lastDeliveredAt: string | null;
+    lastFailedAt: string | null;
+    endpointsWithFailures24h: number;
+  };
   inboxResponseSla: {
     waitingForResponse: number;
     overdueUnescalated: number;
@@ -82,6 +113,7 @@ export class OperationsService {
       recipientRows,
       outboxRows,
       mediaAssetRows,
+      clientWebhookRows,
       inboxResponseSlaRows,
     ] = await Promise.all([
       this.prisma.message.groupBy({
@@ -156,6 +188,81 @@ export class OperationsService {
         FROM "MediaAsset" AS a
         WHERE a."tenantId" = ${tenantId}::uuid
       `),
+      this.prisma.$queryRaw<ClientWebhookOperationsRow[]>(Prisma.sql`
+        SELECT
+          (
+            SELECT COUNT(*)::int
+            FROM "ClientWebhookEndpoint" AS e
+            WHERE e."tenantId" = ${tenantId}::uuid
+          ) AS "endpointsTotal",
+          (
+            SELECT COUNT(*)::int
+            FROM "ClientWebhookEndpoint" AS e
+            WHERE e."tenantId" = ${tenantId}::uuid
+              AND e."active" = TRUE
+          ) AS "activeEndpoints",
+          COUNT(*)::int AS "deliveriesTotal",
+          COUNT(*) FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+          )::int AS "pending",
+          COUNT(*) FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+              AND d."nextAttemptAt" <= NOW()
+              AND (
+                d."processingLeaseUntil" IS NULL
+                OR d."processingLeaseUntil" <= NOW()
+              )
+          )::int AS "due",
+          COUNT(*) FILTER (
+            WHERE d."deliveredAt" IS NULL
+              AND d."failedAt" IS NULL
+              AND d."processingLeaseUntil" > NOW()
+          )::int AS "leased",
+          COUNT(*) FILTER (WHERE d."deliveredAt" IS NOT NULL)::int AS "delivered",
+          COUNT(*) FILTER (WHERE d."failedAt" IS NOT NULL)::int AS "failed",
+          COUNT(*) FILTER (WHERE d."lastError" IS NOT NULL)::int AS "withErrors",
+          EXTRACT(EPOCH FROM (
+            NOW() - MIN(d."createdAt") FILTER (
+              WHERE d."deliveredAt" IS NULL
+                AND d."failedAt" IS NULL
+            )
+          ))::int AS "oldestPendingAgeSeconds",
+          MAX(d."deliveredAt") AS "lastDeliveredAt",
+          GREATEST(
+            MAX(d."failedAt"),
+            (
+              SELECT MAX(a."completedAt")
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."tenantId" = ${tenantId}::uuid
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+            )
+          ) AS "lastFailedAt",
+          (
+            SELECT COUNT(DISTINCT failure_evidence."endpointId")::int
+            FROM (
+              SELECT a."endpointId"
+              FROM "ClientWebhookDeliveryAttempt" AS a
+              WHERE a."tenantId" = ${tenantId}::uuid
+                AND a."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                AND a."completedAt" >= NOW() - INTERVAL '24 hours'
+              UNION
+              SELECT legacy."endpointId"
+              FROM "ClientWebhookDelivery" AS legacy
+              WHERE legacy."tenantId" = ${tenantId}::uuid
+                AND legacy."failedAt" >= NOW() - INTERVAL '24 hours'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM "ClientWebhookDeliveryAttempt" AS existing
+                  WHERE existing."deliveryId" = legacy."id"
+                    AND existing."outcome" = 'FAILED_TERMINAL'::"ClientWebhookDeliveryAttemptOutcome"
+                )
+            ) AS failure_evidence
+          ) AS "endpointsWithFailures24h"
+        FROM "ClientWebhookDelivery" AS d
+        WHERE d."tenantId" = ${tenantId}::uuid
+      `),
       this.prisma.$queryRaw<InboxResponseSlaOperationsRow[]>(Prisma.sql`
         SELECT
           COUNT(*) FILTER (
@@ -224,6 +331,29 @@ export class OperationsService {
       expiringWithin24Hours: 0,
     };
 
+    const clientWebhookRow = clientWebhookRows[0] ?? {
+      endpointsTotal: 0,
+      activeEndpoints: 0,
+      deliveriesTotal: 0,
+      pending: 0,
+      due: 0,
+      leased: 0,
+      delivered: 0,
+      failed: 0,
+      withErrors: 0,
+      oldestPendingAgeSeconds: null,
+      lastDeliveredAt: null,
+      lastFailedAt: null,
+      endpointsWithFailures24h: 0,
+    };
+    const clientWebhooks = {
+      ...clientWebhookRow,
+      lastDeliveredAt:
+        clientWebhookRow.lastDeliveredAt?.toISOString() ?? null,
+      lastFailedAt:
+        clientWebhookRow.lastFailedAt?.toISOString() ?? null,
+    };
+
     const inboxResponseSla = inboxResponseSlaRows[0] ?? {
       waitingForResponse: 0,
       overdueUnescalated: 0,
@@ -244,6 +374,7 @@ export class OperationsService {
       },
       outbox,
       mediaAssets,
+      clientWebhooks,
       inboxResponseSla,
       generatedAt: new Date().toISOString(),
     };

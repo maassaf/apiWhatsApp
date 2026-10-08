@@ -10,15 +10,32 @@ import { signClientWebhook } from "../src/client-webhooks/client-webhook-signatu
 describe("ClientWebhookDeliveryProcessorService", () => {
   const queryRaw = jest.fn();
   const endpointFindUnique = jest.fn();
-  const deliveryUpdate = jest.fn();
+  const deliveryUpdateMany = jest.fn();
+  const staleParentQueryRaw = jest.fn();
+  const attemptCreate = jest.fn();
+  const attemptCreateMany = jest.fn();
+  const retiredSecretFindUnique = jest.fn();
+  const transaction = jest.fn();
   const decrypt = jest.fn();
   const httpPost = jest.fn();
   const configGet = jest.fn();
 
+  const transactionClient = {
+    clientWebhookDelivery: {
+      updateMany: deliveryUpdateMany,
+    },
+    $queryRaw: staleParentQueryRaw,
+    clientWebhookDeliveryAttempt: {
+      create: attemptCreate,
+      createMany: attemptCreateMany,
+    },
+  };
+
   const prisma = {
     $queryRaw: queryRaw,
+    $transaction: transaction,
     clientWebhookEndpoint: { findUnique: endpointFindUnique },
-    clientWebhookDelivery: { update: deliveryUpdate },
+    clientWebhookSigningSecret: { findUnique: retiredSecretFindUnique },
   };
   const secrets = { decrypt };
   const http = { post: httpPost };
@@ -51,7 +68,9 @@ describe("ClientWebhookDeliveryProcessorService", () => {
         messageId: "44444444-4444-4444-8444-444444444444",
       },
     },
+    signingSecretVersion: 1,
     attemptCount: 1,
+    redriveCount: 0,
     nextAttemptAt: new Date("2026-10-06T00:00:00.000Z"),
     processingLeaseUntil: new Date("2026-10-06T00:00:30.000Z"),
     deliveredAt: null,
@@ -67,6 +86,7 @@ describe("ClientWebhookDeliveryProcessorService", () => {
     tenantId: delivery.tenantId,
     url: "https://hooks.example.com/whatsapp",
     active: true,
+    secretVersion: 1,
     secretCiphertext: "ciphertext",
     secretIv: "iv",
     secretTag: "tag",
@@ -74,12 +94,21 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    transaction.mockImplementation(
+      async (
+        callback: (client: typeof transactionClient) => Promise<unknown>,
+      ) => callback(transactionClient),
+    );
+    attemptCreate.mockResolvedValue({});
+    attemptCreateMany.mockResolvedValue({ count: 1 });
     configGet.mockReturnValue(undefined);
     queryRaw.mockResolvedValue([]);
     endpointFindUnique.mockResolvedValue(endpoint);
+    retiredSecretFindUnique.mockResolvedValue(null);
     decrypt.mockReturnValue("signing-secret");
     httpPost.mockResolvedValue(204);
-    deliveryUpdate.mockResolvedValue({});
+    deliveryUpdateMany.mockResolvedValue({ count: 1 });
+    staleParentQueryRaw.mockResolvedValue([{ id: delivery.id }]);
   });
 
   it("claims pending deliveries with a lease and SKIP LOCKED semantics", async () => {
@@ -141,14 +170,204 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       ),
     );
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         deliveredAt: expect.any(Date),
         processingLeaseUntil: null,
         responseStatus: 204,
         lastError: null,
       },
+    });
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenantId: delivery.tenantId,
+        endpointId: delivery.endpointId,
+        deliveryId: delivery.id,
+        redriveSequence: 0,
+        attemptNumber: 1,
+        outcome: "SUCCESS",
+        startedAt: expect.any(Date),
+        completedAt: expect.any(Date),
+        durationMs: expect.any(Number),
+        responseStatus: 204,
+        errorSummary: null,
+      }),
+    });
+  });
+
+  it("records a stale real HTTP attempt as SUPERSEDED without changing durable state", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await privateService.processDelivery(delivery);
+
+    expect(httpPost).toHaveBeenCalledTimes(1);
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
+      data: {
+        deliveredAt: expect.any(Date),
+        processingLeaseUntil: null,
+        responseStatus: 204,
+        lastError: null,
+      },
+    });
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId: delivery.tenantId,
+          endpointId: delivery.endpointId,
+          deliveryId: delivery.id,
+          redriveSequence: delivery.redriveCount,
+          attemptNumber: delivery.attemptCount,
+          outcome: "SUPERSEDED",
+          responseStatus: 204,
+          errorSummary:
+            "Lease ownership changed before outcome persistence",
+        }),
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("does not persist an outcome when the claimed delivery object has no active lease", async () => {
+    await privateService.processDelivery({
+      ...delivery,
+      processingLeaseUntil: null,
+    });
+
+    expect(httpPost).toHaveBeenCalledTimes(1);
+    expect(deliveryUpdateMany).not.toHaveBeenCalled();
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).not.toHaveBeenCalled();
+  });
+
+  it("uses the retired encrypted generation captured by an older durable delivery", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+      secretCiphertext: "current-ciphertext",
+      secretIv: "current-iv",
+      secretTag: "current-tag",
+    });
+    retiredSecretFindUnique.mockResolvedValue({
+      tenantId: delivery.tenantId,
+      secretCiphertext: "retired-ciphertext",
+      secretIv: "retired-iv",
+      secretTag: "retired-tag",
+    });
+    decrypt.mockReturnValue("retired-signing-secret");
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 1,
+    });
+
+    expect(retiredSecretFindUnique).toHaveBeenCalledWith({
+      where: {
+        endpointId_version: {
+          endpointId: delivery.endpointId,
+          version: 1,
+        },
+      },
+      select: {
+        tenantId: true,
+        secretCiphertext: true,
+        secretIv: true,
+        secretTag: true,
+      },
+    });
+    expect(decrypt).toHaveBeenCalledWith({
+      secretCiphertext: "retired-ciphertext",
+      secretIv: "retired-iv",
+      secretTag: "retired-tag",
+    });
+    expect(httpPost).toHaveBeenCalledTimes(1);
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        outcome: "SUCCESS",
+        redriveSequence: 0,
+        attemptNumber: 1,
+      }),
+    });
+  });
+
+  it("fails closed and records terminal attempt evidence when the captured secret generation is unavailable", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 3,
+    });
+    retiredSecretFindUnique.mockResolvedValue(null);
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 2,
+    });
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
+      data: expect.objectContaining({
+        failedAt: expect.any(Date),
+        processingLeaseUntil: null,
+        lastError:
+          "Client webhook signing-secret generation is unavailable",
+      }),
+    });
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        outcome: "FAILED_TERMINAL",
+        errorSummary:
+          "Client webhook signing-secret generation is unavailable",
+      }),
+    });
+  });
+
+  it("rejects a retired generation row from another tenant before network access", async () => {
+    endpointFindUnique.mockResolvedValue({
+      ...endpoint,
+      secretVersion: 2,
+    });
+    retiredSecretFindUnique.mockResolvedValue({
+      tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      secretCiphertext: "other-tenant-ciphertext",
+      secretIv: "other-tenant-iv",
+      secretTag: "other-tenant-tag",
+    });
+
+    await privateService.processDelivery({
+      ...delivery,
+      signingSecretVersion: 1,
+    });
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        outcome: "FAILED_TERMINAL",
+      }),
     });
   });
 
@@ -157,14 +376,30 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         nextAttemptAt: expect.any(Date),
         processingLeaseUntil: null,
         responseStatus: 429,
         lastError: "Client webhook returned HTTP 429",
       },
+    });
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        redriveSequence: 0,
+        attemptNumber: 1,
+        outcome: "RETRY_SCHEDULED",
+        responseStatus: 429,
+        errorSummary: "Client webhook returned HTTP 429",
+      }),
     });
 
     const first = privateService.retryDelayMs(delivery.id, 1);
@@ -183,14 +418,30 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
         responseStatus: 400,
         lastError: "Client webhook returned HTTP 400",
       },
+    });
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        redriveSequence: 0,
+        attemptNumber: 1,
+        outcome: "FAILED_TERMINAL",
+        responseStatus: 400,
+        errorSummary: "Client webhook returned HTTP 400",
+      }),
     });
   });
 
@@ -201,8 +452,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     expect(decrypt).not.toHaveBeenCalled();
     expect(httpPost).not.toHaveBeenCalled();
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -219,8 +477,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         nextAttemptAt: expect.any(Date),
         processingLeaseUntil: null,
@@ -236,14 +501,124 @@ describe("ClientWebhookDeliveryProcessorService", () => {
 
     await privateService.processDelivery(delivery);
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: delivery.attemptCount,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: expect.objectContaining({
         failedAt: expect.any(Date),
         processingLeaseUntil: null,
         lastError: "blocked destination",
       }),
     });
+  });
+
+  it("never copies raw payload or signing material into attempt evidence", async () => {
+    await privateService.processDelivery(delivery);
+
+    const serialized = JSON.stringify(attemptCreate.mock.calls);
+    expect(serialized).not.toContain("payload");
+    expect(serialized).not.toContain("ciphertext");
+    expect(serialized).not.toContain("signing-secret");
+    expect(serialized).not.toContain(
+      "44444444-4444-4444-8444-444444444444",
+    );
+  });
+
+  it("keeps attempt evidence distinct across redrive cycles", async () => {
+    await privateService.processDelivery({
+      ...delivery,
+      redriveCount: 3,
+      attemptCount: 2,
+    });
+
+    expect(attemptCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        redriveSequence: 3,
+        attemptNumber: 2,
+      }),
+    });
+  });
+
+  it("does not write SUPERSEDED evidence when the delivery was cascade-deleted", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+    staleParentQueryRaw.mockResolvedValue([]);
+
+    await privateService.processDelivery(delivery);
+
+    expect(staleParentQueryRaw).toHaveBeenCalledTimes(1);
+    const staleParentSql =
+      (staleParentQueryRaw.mock.calls[0]?.[0] as {
+        strings?: readonly string[];
+      }).strings?.join(" ") ?? "";
+    expect(staleParentSql).toContain('FROM "ClientWebhookDelivery"');
+    expect(staleParentSql).toContain("FOR KEY SHARE");
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).not.toHaveBeenCalled();
+  });
+
+  it("fences a stale retry result after a concurrent redrive changed the cycle", async () => {
+    httpPost.mockResolvedValue(429);
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await privateService.processDelivery({
+      ...delivery,
+      redriveCount: 2,
+      attemptCount: 3,
+    });
+
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: delivery.id,
+        attemptCount: 3,
+        redriveCount: 2,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      }),
+      data: expect.objectContaining({
+        processingLeaseUntil: null,
+        responseStatus: 429,
+      }),
+    });
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          redriveSequence: 2,
+          attemptNumber: 3,
+          outcome: "SUPERSEDED",
+          responseStatus: 429,
+        }),
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("deduplicates repeated stale completion evidence by delivery cycle and attempt", async () => {
+    deliveryUpdateMany.mockResolvedValue({ count: 0 });
+
+    await privateService.processDelivery(delivery);
+    await privateService.processDelivery(delivery);
+
+    expect(attemptCreate).not.toHaveBeenCalled();
+    expect(attemptCreateMany).toHaveBeenCalledTimes(2);
+    for (const [call] of attemptCreateMany.mock.calls) {
+      expect(call).toEqual({
+        data: [
+          expect.objectContaining({
+            deliveryId: delivery.id,
+            redriveSequence: 0,
+            attemptNumber: 1,
+            outcome: "SUPERSEDED",
+          }),
+        ],
+        skipDuplicates: true,
+      });
+    }
   });
 
   it("fails terminally when the configured attempt limit is exhausted", async () => {
@@ -254,8 +629,15 @@ describe("ClientWebhookDeliveryProcessorService", () => {
       attemptCount: 8,
     });
 
-    expect(deliveryUpdate).toHaveBeenCalledWith({
-      where: { id: delivery.id },
+    expect(deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: delivery.id,
+        deliveredAt: null,
+        failedAt: null,
+        attemptCount: 8,
+        redriveCount: delivery.redriveCount,
+        processingLeaseUntil: delivery.processingLeaseUntil,
+      },
       data: {
         failedAt: expect.any(Date),
         processingLeaseUntil: null,

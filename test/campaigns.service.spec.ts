@@ -26,6 +26,7 @@ describe("CampaignsService", () => {
   const transactionClient = {
     campaign: {
       updateMany: jest.fn(),
+      findUnique: jest.fn(),
     },
     campaignRecipient: {
       updateMany: jest.fn(),
@@ -76,6 +77,10 @@ describe("CampaignsService", () => {
       id: CAMPAIGN_ID,
       ...data,
     }));
+    transactionClient.campaign.findUnique.mockResolvedValue({
+      tenantId: TENANT_ID,
+      totalRecipients: 3,
+    });
   });
 
   it("requires exactly one explicit audience mode and never defaults to all contacts", async () => {
@@ -298,11 +303,11 @@ describe("CampaignsService", () => {
       { status: CampaignRecipientStatus.QUEUED, _count: { _all: 2 } },
       { status: CampaignRecipientStatus.SKIPPED, _count: { _all: 1 } },
     ]);
-    campaignUpdateMany.mockResolvedValue({ count: 1 });
+    transactionClient.campaign.updateMany.mockResolvedValue({ count: 1 });
 
     await service.refreshStats(CAMPAIGN_ID);
 
-    expect(campaignUpdateMany).toHaveBeenNthCalledWith(2, {
+    expect(transactionClient.campaign.updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: CAMPAIGN_ID, status: CampaignStatus.RUNNING },
       data: {
         status: CampaignStatus.COMPLETED,

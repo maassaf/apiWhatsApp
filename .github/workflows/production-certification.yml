@@ -53,6 +53,26 @@ on:
         required: true
         default: "60"
         type: string
+      max_client_webhook_pending:
+        description: Maximum tenant client-webhook pending count
+        required: true
+        default: "0"
+        type: string
+      max_client_webhook_due:
+        description: Maximum tenant client-webhook due count
+        required: true
+        default: "0"
+        type: string
+      max_client_webhook_failed:
+        description: Maximum terminally failed tenant client-webhook deliveries
+        required: true
+        default: "0"
+        type: string
+      max_client_webhook_oldest_age_seconds:
+        description: Maximum oldest pending client-webhook age in seconds
+        required: true
+        default: "60"
+        type: string
       max_inbox_overdue_unescalated:
         description: Optional maximum overdue un-escalated inbox SLA count; blank disables
         required: false
@@ -93,6 +113,10 @@ jobs:
       CERTIFICATION_MAX_OUTBOX_DUE: ${{ inputs.max_outbox_due }}
       CERTIFICATION_MAX_OUTBOX_WITH_ERRORS: ${{ inputs.max_outbox_with_errors }}
       CERTIFICATION_MAX_OUTBOX_OLDEST_AGE_SECONDS: ${{ inputs.max_outbox_oldest_age_seconds }}
+      CERTIFICATION_MAX_CLIENT_WEBHOOK_PENDING: ${{ inputs.max_client_webhook_pending }}
+      CERTIFICATION_MAX_CLIENT_WEBHOOK_DUE: ${{ inputs.max_client_webhook_due }}
+      CERTIFICATION_MAX_CLIENT_WEBHOOK_FAILED: ${{ inputs.max_client_webhook_failed }}
+      CERTIFICATION_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS: ${{ inputs.max_client_webhook_oldest_age_seconds }}
       CERTIFICATION_MAX_INBOX_OVERDUE_UNESCALATED: ${{ inputs.max_inbox_overdue_unescalated }}
       CERTIFICATION_MAX_INBOX_ESCALATED_UNRESOLVED: ${{ inputs.max_inbox_escalated_unresolved }}
       CERTIFICATION_REQUEST_TIMEOUT_MS: ${{ inputs.request_timeout_ms }}
@@ -115,7 +139,7 @@ jobs:
           }
           test -n "$CERTIFICATION_BASE_URL" || { echo "CERTIFICATION_BASE_URL secret is required" >&2; exit 1; }
           test -n "$CERTIFICATION_API_KEY" || { echo "CERTIFICATION_API_KEY secret is required" >&2; exit 1; }
-          case "$CERTIFICATION_MAX_READY_MS:$CERTIFICATION_MAX_OUTBOX_PENDING:$CERTIFICATION_MAX_OUTBOX_DUE:$CERTIFICATION_MAX_OUTBOX_WITH_ERRORS:$CERTIFICATION_MAX_OUTBOX_OLDEST_AGE_SECONDS:$CERTIFICATION_REQUEST_TIMEOUT_MS" in
+          case "$CERTIFICATION_MAX_READY_MS:$CERTIFICATION_MAX_OUTBOX_PENDING:$CERTIFICATION_MAX_OUTBOX_DUE:$CERTIFICATION_MAX_OUTBOX_WITH_ERRORS:$CERTIFICATION_MAX_OUTBOX_OLDEST_AGE_SECONDS:$CERTIFICATION_MAX_CLIENT_WEBHOOK_PENDING:$CERTIFICATION_MAX_CLIENT_WEBHOOK_DUE:$CERTIFICATION_MAX_CLIENT_WEBHOOK_FAILED:$CERTIFICATION_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS:$CERTIFICATION_REQUEST_TIMEOUT_MS" in
             *[!0-9:]*|'') echo "Certification thresholds must be non-negative integers" >&2; exit 1 ;;
           esac
           for optional_value in "$CERTIFICATION_MAX_INBOX_OVERDUE_UNESCALATED" "$CERTIFICATION_MAX_INBOX_ESCALATED_UNRESOLVED"; do
@@ -162,6 +186,10 @@ jobs:
           CERT_MAX_OUTBOX_DUE: ${{ inputs.max_outbox_due }}
           CERT_MAX_OUTBOX_WITH_ERRORS: ${{ inputs.max_outbox_with_errors }}
           CERT_MAX_OUTBOX_OLDEST_AGE_SECONDS: ${{ inputs.max_outbox_oldest_age_seconds }}
+          CERT_MAX_CLIENT_WEBHOOK_PENDING: ${{ inputs.max_client_webhook_pending }}
+          CERT_MAX_CLIENT_WEBHOOK_DUE: ${{ inputs.max_client_webhook_due }}
+          CERT_MAX_CLIENT_WEBHOOK_FAILED: ${{ inputs.max_client_webhook_failed }}
+          CERT_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS: ${{ inputs.max_client_webhook_oldest_age_seconds }}
           CERT_MAX_INBOX_OVERDUE_UNESCALATED: ${{ inputs.max_inbox_overdue_unescalated }}
           CERT_MAX_INBOX_ESCALATED_UNRESOLVED: ${{ inputs.max_inbox_escalated_unresolved }}
         run: |
@@ -186,6 +214,10 @@ jobs:
               maxOutboxDue: Number(process.env.CERT_MAX_OUTBOX_DUE),
               maxOutboxWithErrors: Number(process.env.CERT_MAX_OUTBOX_WITH_ERRORS),
               maxOutboxOldestAgeSeconds: Number(process.env.CERT_MAX_OUTBOX_OLDEST_AGE_SECONDS),
+              maxClientWebhookPending: Number(process.env.CERT_MAX_CLIENT_WEBHOOK_PENDING),
+              maxClientWebhookDue: Number(process.env.CERT_MAX_CLIENT_WEBHOOK_DUE),
+              maxClientWebhookFailed: Number(process.env.CERT_MAX_CLIENT_WEBHOOK_FAILED),
+              maxClientWebhookOldestAgeSeconds: Number(process.env.CERT_MAX_CLIENT_WEBHOOK_OLDEST_AGE_SECONDS),
               maxInboxOverdueUnescalated: optionalNumber(process.env.CERT_MAX_INBOX_OVERDUE_UNESCALATED),
               maxInboxEscalatedUnresolved: optionalNumber(process.env.CERT_MAX_INBOX_ESCALATED_UNRESOLVED),
             },

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
-import { MessageType, Prisma } from "../generated/prisma/client.js";
+import { Injectable, Optional } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
+import {
+  ConversationStatus,
+  MessageType,
+  Prisma,
+} from "../generated/prisma/client.js";
 
 interface InboundActivity {
   tenantId: string;
@@ -19,7 +25,36 @@ interface OutboundActivity {
 
 @Injectable()
 export class ConversationActivityService {
-  async recordInbound(transaction: Prisma.TransactionClient, activity: InboundActivity): Promise<string> {
+  constructor(
+    @Optional()
+    private readonly clientWebhookFanout?: ClientWebhookFanoutService,
+  ) {}
+
+  async recordInbound(
+    transaction: Prisma.TransactionClient,
+    activity: InboundActivity,
+  ): Promise<string> {
+    await this.lockLifecycle(
+      transaction,
+      activity.tenantId,
+      activity.senderId,
+      activity.contactId,
+    );
+
+    const existing = await transaction.conversation.findUnique({
+      where: {
+        tenantId_senderId_contactId: {
+          tenantId: activity.tenantId,
+          senderId: activity.senderId,
+          contactId: activity.contactId,
+        },
+      },
+      select: {
+        status: true,
+        lifecycleRevision: true,
+      },
+    });
+
     const startsResponseSlaCycle = Prisma.sql`
       EXCLUDED."lastInboundAt" > COALESCE("Conversation"."lastInboundAt", '-infinity'::timestamp)
       AND EXCLUDED."lastInboundAt" > COALESCE("Conversation"."lastOutboundAt", '-infinity'::timestamp)
@@ -42,13 +77,16 @@ export class ConversationActivityService {
       )
     `;
 
-    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const rows = await transaction.$queryRaw<
+      Array<{ id: string; lifecycleRevision: number }>
+    >(Prisma.sql`
       INSERT INTO "Conversation" (
         "id",
         "tenantId",
         "contactId",
         "senderId",
         "status",
+        "lifecycleRevision",
         "priority",
         "unreadCount",
         "lastMessageAt",
@@ -61,6 +99,7 @@ export class ConversationActivityService {
         ${activity.contactId}::uuid,
         ${activity.senderId}::uuid,
         'OPEN'::"ConversationStatus",
+        1,
         'NORMAL'::"ConversationPriority",
         1,
         ${activity.occurredAt},
@@ -70,6 +109,11 @@ export class ConversationActivityService {
       )
       ON CONFLICT ("tenantId", "senderId", "contactId") DO UPDATE SET
         "status" = 'OPEN'::"ConversationStatus",
+        "lifecycleRevision" = CASE
+          WHEN "Conversation"."status" = 'RESOLVED'::"ConversationStatus"
+            THEN "Conversation"."lifecycleRevision" + 1
+          ELSE "Conversation"."lifecycleRevision"
+        END,
         "resolvedAt" = NULL,
         "unreadCount" = "Conversation"."unreadCount" + 1,
         "lastMessageAt" = GREATEST("Conversation"."lastMessageAt", EXCLUDED."lastMessageAt"),
@@ -99,14 +143,26 @@ export class ConversationActivityService {
           ELSE "Conversation"."responseSlaEscalatedAt"
         END,
         "updatedAt" = CURRENT_TIMESTAMP
-      RETURNING "id"
+      RETURNING "id", "lifecycleRevision"
     `);
 
-    const conversationId = rows[0]?.id;
-    if (!conversationId) {
+    const conversation = rows[0];
+    if (!conversation) {
       throw new Error("Unable to create or update inbound conversation");
     }
-    return conversationId;
+
+    if (!existing || existing.status === ConversationStatus.RESOLVED) {
+      await this.enqueueOpened(transaction, {
+        tenantId: activity.tenantId,
+        senderId: activity.senderId,
+        contactId: activity.contactId,
+        conversationId: conversation.id,
+        lifecycleRevision: conversation.lifecycleRevision,
+        occurredAt: activity.occurredAt,
+      });
+    }
+
+    return conversation.id;
   }
 
   async recordOutbound(
@@ -131,6 +187,27 @@ export class ConversationActivityService {
       return undefined;
     }
 
+    await this.lockLifecycle(
+      transaction,
+      activity.tenantId,
+      activity.senderId,
+      contact.id,
+    );
+
+    const existing = await transaction.conversation.findUnique({
+      where: {
+        tenantId_senderId_contactId: {
+          tenantId: activity.tenantId,
+          senderId: activity.senderId,
+          contactId: contact.id,
+        },
+      },
+      select: {
+        status: true,
+        lifecycleRevision: true,
+      },
+    });
+
     const closesResponseSlaCycle = Prisma.sql`
       "Conversation"."status" <> 'RESOLVED'::"ConversationStatus"
       AND "Conversation"."responseSlaStartedAt" IS NOT NULL
@@ -140,13 +217,16 @@ export class ConversationActivityService {
       AND EXCLUDED."lastOutboundAt" > COALESCE("Conversation"."lastOutboundAt", '-infinity'::timestamp)
     `;
 
-    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const rows = await transaction.$queryRaw<
+      Array<{ id: string; lifecycleRevision: number }>
+    >(Prisma.sql`
       INSERT INTO "Conversation" (
         "id",
         "tenantId",
         "contactId",
         "senderId",
         "status",
+        "lifecycleRevision",
         "priority",
         "unreadCount",
         "lastMessageAt",
@@ -159,6 +239,7 @@ export class ConversationActivityService {
         ${contact.id}::uuid,
         ${activity.senderId}::uuid,
         'OPEN'::"ConversationStatus",
+        1,
         'NORMAL'::"ConversationPriority",
         0,
         ${activity.occurredAt},
@@ -168,6 +249,11 @@ export class ConversationActivityService {
       )
       ON CONFLICT ("tenantId", "senderId", "contactId") DO UPDATE SET
         "status" = 'OPEN'::"ConversationStatus",
+        "lifecycleRevision" = CASE
+          WHEN "Conversation"."status" = 'RESOLVED'::"ConversationStatus"
+            THEN "Conversation"."lifecycleRevision" + 1
+          ELSE "Conversation"."lifecycleRevision"
+        END,
         "resolvedAt" = NULL,
         "lastMessageAt" = GREATEST("Conversation"."lastMessageAt", EXCLUDED."lastMessageAt"),
         "lastOutboundAt" = GREATEST(
@@ -192,13 +278,64 @@ export class ConversationActivityService {
           ELSE "Conversation"."responseSlaEscalatedAt"
         END,
         "updatedAt" = CURRENT_TIMESTAMP
-      RETURNING "id"
+      RETURNING "id", "lifecycleRevision"
     `);
 
-    const conversationId = rows[0]?.id;
-    if (!conversationId) {
+    const conversation = rows[0];
+    if (!conversation) {
       throw new Error("Unable to create or update outbound conversation");
     }
-    return conversationId;
+
+    if (!existing || existing.status === ConversationStatus.RESOLVED) {
+      await this.enqueueOpened(transaction, {
+        tenantId: activity.tenantId,
+        senderId: activity.senderId,
+        contactId: contact.id,
+        conversationId: conversation.id,
+        lifecycleRevision: conversation.lifecycleRevision,
+        occurredAt: activity.occurredAt,
+      });
+    }
+
+    return conversation.id;
+  }
+
+  private async lockLifecycle(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    senderId: string,
+    contactId: string,
+  ): Promise<void> {
+    const key = `${tenantId}\u001f${senderId}\u001f${contactId}`;
+    await transaction.$queryRaw(
+      Prisma.sql`SELECT 1::integer AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+    );
+  }
+
+  private async enqueueOpened(
+    transaction: Prisma.TransactionClient,
+    input: {
+      tenantId: string;
+      senderId: string;
+      contactId: string;
+      conversationId: string;
+      lifecycleRevision: number;
+      occurredAt: Date;
+    },
+  ): Promise<void> {
+    await this.clientWebhookFanout?.enqueue(transaction, {
+      tenantId: input.tenantId,
+      eventType: ClientWebhookEventType.CONVERSATION_OPENED,
+      sourceEventKey:
+        `conversation:${input.conversationId}:opened:${input.lifecycleRevision}`,
+      occurredAt: input.occurredAt,
+      data: {
+        conversationId: input.conversationId,
+        senderId: input.senderId,
+        contactId: input.contactId,
+        status: ConversationStatus.OPEN,
+        lifecycleRevision: input.lifecycleRevision,
+      },
+    });
   }
 }

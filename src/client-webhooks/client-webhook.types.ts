@@ -17,6 +17,7 @@ export const CLIENT_WEBHOOK_EVENT_TYPES: ClientWebhookEventType[] =
   Object.values(ClientWebhookEventType);
 
 export interface ClientWebhookEnvelope {
+  version: 1;
   id: string;
   type: ClientWebhookEventType;
   createdAt: string;

@@ -10,12 +10,16 @@ import {
 } from "../audit/audit-write.util.js";
 import type { AuditRequestContext } from "../audit/audit.types.js";
 import type { ApiPrincipal } from "../auth/auth.types.js";
-import { Prisma } from "../generated/prisma/client.js";
+import {
+  ClientWebhookDeliveryAttemptOutcome,
+  Prisma,
+} from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import {
   ClientWebhookDeliveryState,
   type ListClientWebhookDeliveriesQueryDto,
 } from "./dto/client-webhook-delivery-query.dto.js";
+import type { ListClientWebhookAttemptsQueryDto } from "./dto/list-client-webhook-attempts-query.dto.js";
 
 const deliverySelect = {
   id: true,
@@ -23,6 +27,7 @@ const deliverySelect = {
   eventType: true,
   sourceEventKey: true,
   attemptCount: true,
+  redriveCount: true,
   nextAttemptAt: true,
   processingLeaseUntil: true,
   deliveredAt: true,
@@ -100,6 +105,96 @@ export class ClientWebhookDeliveriesService {
     };
   }
 
+  async listAttempts(
+    tenantId: string,
+    deliveryId: string,
+    query: ListClientWebhookAttemptsQueryDto,
+  ) {
+    if (
+      !Number.isInteger(query.limit)
+      || query.limit < 1
+      || query.limit > 100
+    ) {
+      throw new BadRequestException(
+        "Invalid client webhook attempt page parameters",
+      );
+    }
+
+    const delivery = await this.prisma.clientWebhookDelivery.findFirst({
+      where: { id: deliveryId, tenantId },
+      select: { id: true },
+    });
+    if (!delivery) {
+      throw new NotFoundException("Client webhook delivery not found");
+    }
+
+    let position: Prisma.ClientWebhookDeliveryAttemptWhereInput = {};
+    if (query.cursor) {
+      const anchor =
+        await this.prisma.clientWebhookDeliveryAttempt.findFirst({
+          where: {
+            id: query.cursor,
+            tenantId,
+            deliveryId,
+          },
+          select: {
+            id: true,
+            redriveSequence: true,
+            attemptNumber: true,
+          },
+        });
+      if (!anchor) {
+        throw new BadRequestException(
+          "Client webhook attempt cursor is invalid for this delivery",
+        );
+      }
+
+      position = {
+        OR: [
+          { redriveSequence: { lt: anchor.redriveSequence } },
+          {
+            redriveSequence: anchor.redriveSequence,
+            attemptNumber: { lt: anchor.attemptNumber },
+          },
+        ],
+      };
+    }
+
+    const rows = await this.prisma.clientWebhookDeliveryAttempt.findMany({
+      where: {
+        tenantId,
+        deliveryId,
+        AND: [position],
+      },
+      orderBy: [
+        { redriveSequence: "desc" },
+        { attemptNumber: "desc" },
+        { createdAt: "desc" },
+        { id: "desc" },
+      ],
+      take: query.limit + 1,
+      select: {
+        id: true,
+        redriveSequence: true,
+        attemptNumber: true,
+        outcome: true,
+        startedAt: true,
+        completedAt: true,
+        durationMs: true,
+        responseStatus: true,
+        errorSummary: true,
+        createdAt: true,
+      },
+    });
+
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    return {
+      items,
+      nextCursor: hasMore ? items.at(-1)?.id ?? null : null,
+    };
+  }
+
   async redrive(
     principal: ApiPrincipal,
     id: string,
@@ -115,8 +210,10 @@ export class ClientWebhookDeliveriesService {
           endpointId: true,
           eventType: true,
           attemptCount: true,
+          redriveCount: true,
           failedAt: true,
           responseStatus: true,
+          lastError: true,
         },
       });
 
@@ -131,6 +228,25 @@ export class ClientWebhookDeliveriesService {
         );
       }
 
+      await transaction.clientWebhookDeliveryAttempt.createMany({
+        data: [{
+          tenantId: actor.tenantId,
+          endpointId: existing.endpointId,
+          deliveryId: existing.id,
+          redriveSequence: existing.redriveCount,
+          attemptNumber: existing.attemptCount,
+          outcome: ClientWebhookDeliveryAttemptOutcome.FAILED_TERMINAL,
+          startedAt: existing.failedAt,
+          completedAt: existing.failedAt,
+          durationMs: 0,
+          responseStatus: existing.responseStatus,
+          errorSummary: existing.lastError
+            ? existing.lastError.slice(0, 1000)
+            : null,
+        }],
+        skipDuplicates: true,
+      });
+
       const resetAt = new Date();
       const updated = await transaction.clientWebhookDelivery.updateMany({
         where: {
@@ -140,6 +256,7 @@ export class ClientWebhookDeliveriesService {
         },
         data: {
           attemptCount: 0,
+          redriveCount: { increment: 1 },
           nextAttemptAt: resetAt,
           processingLeaseUntil: null,
           deliveredAt: null,
@@ -170,6 +287,7 @@ export class ClientWebhookDeliveriesService {
           endpointId: existing.endpointId,
           eventType: existing.eventType,
           previousAttemptCount: existing.attemptCount,
+          previousRedriveCount: existing.redriveCount,
           previousResponseStatus: existing.responseStatus,
         },
       );

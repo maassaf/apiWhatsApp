@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { ClientWebhookFanoutModule } from "../client-webhooks/client-webhook-fanout.module.js";
 import { InboxEventsModule } from "../inbox-events/inbox-events.module.js";
 import { ConversationActivityService } from "./conversation-activity.service.js";
 import { ConversationNotesController } from "./conversation-notes.controller.js";
@@ -14,7 +15,7 @@ import { InboxTeamsController } from "./inbox-teams.controller.js";
 import { InboxTeamsService } from "./inbox-teams.service.js";
 
 @Module({
-  imports: [InboxEventsModule],
+  imports: [ClientWebhookFanoutModule, InboxEventsModule],
   controllers: [
     InboxController,
     ConversationNotesController,

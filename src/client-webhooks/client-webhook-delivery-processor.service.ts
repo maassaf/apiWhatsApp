@@ -8,6 +8,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import {
   type ClientWebhookDelivery,
+  ClientWebhookDeliveryAttemptOutcome,
   Prisma,
 } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -99,6 +100,7 @@ export class ClientWebhookDeliveryProcessorService
       50,
     );
 
+    const attemptStartedAt = new Date();
     let responseStatus: number | undefined;
 
     try {
@@ -109,6 +111,7 @@ export class ClientWebhookDeliveryProcessorService
           tenantId: true,
           url: true,
           active: true,
+          secretVersion: true,
           secretCiphertext: true,
           secretIv: true,
           secretTag: true,
@@ -122,6 +125,7 @@ export class ClientWebhookDeliveryProcessorService
       ) {
         await this.failTerminal(
           delivery,
+          attemptStartedAt,
           "Client webhook endpoint is missing, inactive, or tenant-mismatched",
         );
         return;
@@ -129,11 +133,19 @@ export class ClientWebhookDeliveryProcessorService
 
       const body = JSON.stringify(delivery.payload);
       const timestamp = String(Math.floor(Date.now() / 1000));
-      const secret = this.secrets.decrypt({
-        secretCiphertext: endpoint.secretCiphertext,
-        secretIv: endpoint.secretIv,
-        secretTag: endpoint.secretTag,
-      });
+      const encryptedSecret = await this.resolveSigningSecret(
+        delivery,
+        endpoint,
+      );
+      if (!encryptedSecret) {
+        await this.failTerminal(
+          delivery,
+          attemptStartedAt,
+          "Client webhook signing-secret generation is unavailable",
+        );
+        return;
+      }
+      const secret = this.secrets.decrypt(encryptedSecret);
       const signature = signClientWebhook(secret, timestamp, body);
 
       responseStatus = await this.http.post(endpoint.url, body, {
@@ -146,15 +158,19 @@ export class ClientWebhookDeliveryProcessorService
       });
 
       if (responseStatus >= 200 && responseStatus < 300) {
-        await this.prisma.clientWebhookDelivery.update({
-          where: { id: delivery.id },
-          data: {
+        await this.persistOutcome(
+          delivery,
+          attemptStartedAt,
+          ClientWebhookDeliveryAttemptOutcome.SUCCESS,
+          {
             deliveredAt: new Date(),
             processingLeaseUntil: null,
             responseStatus,
             lastError: null,
           },
-        });
+          undefined,
+          responseStatus,
+        );
         return;
       }
 
@@ -166,41 +182,69 @@ export class ClientWebhookDeliveryProcessorService
 
       const message = `Client webhook returned HTTP ${responseStatus}`;
       if (!retryable || delivery.attemptCount >= maxAttempts) {
-        await this.failTerminal(delivery, message, responseStatus);
+        await this.failTerminal(
+          delivery,
+          attemptStartedAt,
+          message,
+          responseStatus,
+        );
         return;
       }
 
-      await this.scheduleRetry(delivery, message, responseStatus);
+      await this.scheduleRetry(
+        delivery,
+        attemptStartedAt,
+        message,
+        responseStatus,
+      );
     } catch (error) {
       const retryable =
         !(error instanceof ClientWebhookHttpError) || error.retryable;
       const message = error instanceof Error ? error.message : String(error);
 
       if (!retryable || delivery.attemptCount >= maxAttempts) {
-        await this.failTerminal(delivery, message, responseStatus);
+        await this.failTerminal(
+          delivery,
+          attemptStartedAt,
+          message,
+          responseStatus,
+        );
         return;
       }
 
-      await this.scheduleRetry(delivery, message, responseStatus);
+      await this.scheduleRetry(
+        delivery,
+        attemptStartedAt,
+        message,
+        responseStatus,
+      );
     }
   }
 
   private async scheduleRetry(
     delivery: ClientWebhookDelivery,
+    attemptStartedAt: Date,
     message: string,
     responseStatus?: number,
   ): Promise<void> {
     const delayMs = this.retryDelayMs(delivery.id, delivery.attemptCount);
 
-    await this.prisma.clientWebhookDelivery.update({
-      where: { id: delivery.id },
-      data: {
+    const persisted = await this.persistOutcome(
+      delivery,
+      attemptStartedAt,
+      ClientWebhookDeliveryAttemptOutcome.RETRY_SCHEDULED,
+      {
         nextAttemptAt: new Date(Date.now() + delayMs),
         processingLeaseUntil: null,
         responseStatus,
         lastError: message.slice(0, 2000),
       },
-    });
+      message,
+      responseStatus,
+    );
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} scheduled retry in ${delayMs}ms`,
@@ -209,22 +253,175 @@ export class ClientWebhookDeliveryProcessorService
 
   private async failTerminal(
     delivery: ClientWebhookDelivery,
+    attemptStartedAt: Date,
     message: string,
     responseStatus?: number,
   ): Promise<void> {
-    await this.prisma.clientWebhookDelivery.update({
-      where: { id: delivery.id },
-      data: {
+    const persisted = await this.persistOutcome(
+      delivery,
+      attemptStartedAt,
+      ClientWebhookDeliveryAttemptOutcome.FAILED_TERMINAL,
+      {
         failedAt: new Date(),
         processingLeaseUntil: null,
         responseStatus,
         lastError: message.slice(0, 2000),
       },
-    });
+      message,
+      responseStatus,
+    );
+    if (!persisted) {
+      return;
+    }
 
     this.logger.warn(
       `Client webhook delivery ${delivery.id} failed terminally after attempt=${delivery.attemptCount}`,
     );
+  }
+
+  private async persistOutcome(
+    delivery: ClientWebhookDelivery,
+    attemptStartedAt: Date,
+    outcome: ClientWebhookDeliveryAttemptOutcome,
+    deliveryData: Prisma.ClientWebhookDeliveryUpdateManyMutationInput,
+    errorSummary?: string,
+    responseStatus?: number,
+  ): Promise<boolean> {
+    const completedAt = new Date();
+    const durationMs = Math.max(
+      0,
+      completedAt.getTime() - attemptStartedAt.getTime(),
+    );
+
+    if (!delivery.processingLeaseUntil) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} has no active lease; ignoring stale outcome`,
+      );
+      return false;
+    }
+
+    const persisted = await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.clientWebhookDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          deliveredAt: null,
+          failedAt: null,
+          attemptCount: delivery.attemptCount,
+          redriveCount: delivery.redriveCount,
+          processingLeaseUntil: delivery.processingLeaseUntil,
+        },
+        data: deliveryData,
+      });
+
+      if (updated.count !== 1) {
+        const current = await transaction.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`
+            SELECT "id"
+            FROM "ClientWebhookDelivery"
+            WHERE "id" = ${delivery.id}::uuid
+            FOR KEY SHARE
+          `,
+        );
+        if (current.length === 0) {
+          return false;
+        }
+
+        await transaction.clientWebhookDeliveryAttempt.createMany({
+          data: [{
+            tenantId: delivery.tenantId,
+            endpointId: delivery.endpointId,
+            deliveryId: delivery.id,
+            redriveSequence: delivery.redriveCount,
+            attemptNumber: delivery.attemptCount,
+            outcome: ClientWebhookDeliveryAttemptOutcome.SUPERSEDED,
+            startedAt: attemptStartedAt,
+            completedAt,
+            durationMs,
+            responseStatus,
+            errorSummary:
+              "Lease ownership changed before outcome persistence",
+          }],
+          skipDuplicates: true,
+        });
+        return false;
+      }
+
+      await transaction.clientWebhookDeliveryAttempt.create({
+        data: {
+          tenantId: delivery.tenantId,
+          endpointId: delivery.endpointId,
+          deliveryId: delivery.id,
+          redriveSequence: delivery.redriveCount,
+          attemptNumber: delivery.attemptCount,
+          outcome,
+          startedAt: attemptStartedAt,
+          completedAt,
+          durationMs,
+          responseStatus,
+          errorSummary: errorSummary
+            ? errorSummary.slice(0, 1000)
+            : null,
+        },
+      });
+      return true;
+    });
+
+    if (!persisted) {
+      this.logger.warn(
+        `Client webhook delivery ${delivery.id} attempt=${delivery.attemptCount} redrive=${delivery.redriveCount} was superseded before persistence`,
+      );
+    }
+    return persisted;
+  }
+
+  private async resolveSigningSecret(
+    delivery: ClientWebhookDelivery,
+    endpoint: {
+      id: string;
+      tenantId: string;
+      secretVersion: number;
+      secretCiphertext: string;
+      secretIv: string;
+      secretTag: string;
+    },
+  ): Promise<{
+    secretCiphertext: string;
+    secretIv: string;
+    secretTag: string;
+  } | undefined> {
+    if (delivery.signingSecretVersion === endpoint.secretVersion) {
+      return {
+        secretCiphertext: endpoint.secretCiphertext,
+        secretIv: endpoint.secretIv,
+        secretTag: endpoint.secretTag,
+      };
+    }
+
+    const retired =
+      await this.prisma.clientWebhookSigningSecret.findUnique({
+        where: {
+          endpointId_version: {
+            endpointId: endpoint.id,
+            version: delivery.signingSecretVersion,
+          },
+        },
+        select: {
+          tenantId: true,
+          secretCiphertext: true,
+          secretIv: true,
+          secretTag: true,
+        },
+      });
+
+    if (!retired || retired.tenantId !== delivery.tenantId) {
+      return undefined;
+    }
+
+    return {
+      secretCiphertext: retired.secretCiphertext,
+      secretIv: retired.secretIv,
+      secretTag: retired.secretTag,
+    };
   }
 
   private async claimDeliveries(

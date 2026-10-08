@@ -6,9 +6,11 @@ import {
 
 describe("ClientWebhookDeliveriesController", () => {
   const list = jest.fn();
+  const listAttempts = jest.fn();
   const redrive = jest.fn();
   const controller = new ClientWebhookDeliveriesController({
     list,
+    listAttempts,
     redrive,
   } as never);
 
@@ -32,6 +34,20 @@ describe("ClientWebhookDeliveriesController", () => {
     await controller.list(principal, query);
 
     expect(list).toHaveBeenCalledWith(principal.tenantId, query);
+  });
+
+  it("passes only the authenticated tenant to attempt-history listing", async () => {
+    listAttempts.mockResolvedValue({ items: [] });
+    const deliveryId = "36c0d948-7360-4c15-91ea-0ab9f5bb7567";
+    const query = { limit: 25 };
+
+    await controller.listAttempts(principal, deliveryId, query);
+
+    expect(listAttempts).toHaveBeenCalledWith(
+      principal.tenantId,
+      deliveryId,
+      query,
+    );
   });
 
   it("passes redrive audit context without accepting tenant identity from input", async () => {

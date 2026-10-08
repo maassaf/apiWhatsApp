@@ -3,8 +3,11 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import {
   CampaignRecipientStatus,
   CampaignStatus,
@@ -42,6 +45,8 @@ export class CampaignsService {
     private readonly phoneNumbers: PhoneNumbersService,
     private readonly templates: TemplatesService,
     private readonly segments: SegmentsService,
+    @Optional()
+    private readonly clientWebhookFanout?: ClientWebhookFanoutService,
   ) {}
 
   async create(tenantId: string, dto: CreateCampaignDto) {
@@ -260,7 +265,7 @@ export class CampaignsService {
               ? CampaignStatus.SCHEDULED
               : CampaignStatus.RUNNING;
 
-        return transaction.campaign.update({
+        const updated = await transaction.campaign.update({
           where: { id: campaign.id },
           data: {
             status,
@@ -271,6 +276,30 @@ export class CampaignsService {
           },
           include: this.campaignInclude(),
         });
+
+        if (status === CampaignStatus.RUNNING) {
+          await this.enqueueLifecycle(
+            transaction,
+            tenantId,
+            campaign.id,
+            ClientWebhookEventType.CAMPAIGN_STARTED,
+            CampaignStatus.RUNNING,
+            now,
+            contactIds.length,
+          );
+        } else if (status === CampaignStatus.COMPLETED) {
+          await this.enqueueLifecycle(
+            transaction,
+            tenantId,
+            campaign.id,
+            ClientWebhookEventType.CAMPAIGN_COMPLETED,
+            CampaignStatus.COMPLETED,
+            now,
+            contactIds.length,
+          );
+        }
+
+        return updated;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -308,16 +337,36 @@ export class CampaignsService {
       campaign.scheduledAt && campaign.scheduledAt.getTime() > now.getTime()
         ? CampaignStatus.SCHEDULED
         : CampaignStatus.RUNNING;
+    const firstStart = status === CampaignStatus.RUNNING && !campaign.startedAt;
 
-    const result = await this.prisma.campaign.updateMany({
-      where: { id, tenantId, status: CampaignStatus.PAUSED },
-      data: {
-        status,
-        ...(status === CampaignStatus.RUNNING && !campaign.startedAt ? { startedAt: now } : {}),
-      },
+    const transitioned = await this.prisma.$transaction(async (transaction) => {
+      const result = await transaction.campaign.updateMany({
+        where: { id, tenantId, status: CampaignStatus.PAUSED },
+        data: {
+          status,
+          ...(firstStart ? { startedAt: now } : {}),
+        },
+      });
+      if (result.count !== 1) {
+        return false;
+      }
+
+      if (firstStart) {
+        await this.enqueueLifecycle(
+          transaction,
+          tenantId,
+          id,
+          ClientWebhookEventType.CAMPAIGN_STARTED,
+          CampaignStatus.RUNNING,
+          now,
+          campaign.totalRecipients,
+        );
+      }
+
+      return true;
     });
 
-    if (result.count === 0) {
+    if (!transitioned) {
       const current = await this.findById(tenantId, id);
       throw new ConflictException(`Campaign in ${current.status} state cannot be resumed`);
     }
@@ -367,6 +416,16 @@ export class CampaignsService {
           lastError: "Campaign cancelled before recipient processing",
         },
       });
+
+      await this.enqueueLifecycle(
+        transaction,
+        tenantId,
+        id,
+        ClientWebhookEventType.CAMPAIGN_CANCELLED,
+        CampaignStatus.CANCELLED,
+        cancelledAt,
+        existing.totalRecipients,
+      );
       return true;
     });
 
@@ -391,26 +450,51 @@ export class CampaignsService {
     const counts = new Map(grouped.map((row) => [row.status, row._count._all]));
     const pending = counts.get(CampaignRecipientStatus.PENDING) ?? 0;
     const processing = counts.get(CampaignRecipientStatus.PROCESSING) ?? 0;
+    const completedAt = pending === 0 && processing === 0 ? new Date() : undefined;
 
-    const updated = await this.prisma.campaign.updateMany({
-      where: { id: campaignId },
-      data: {
-        queuedRecipients: counts.get(CampaignRecipientStatus.QUEUED) ?? 0,
-        skippedRecipients: counts.get(CampaignRecipientStatus.SKIPPED) ?? 0,
-        failedRecipients: counts.get(CampaignRecipientStatus.FAILED) ?? 0,
-        cancelledRecipients: counts.get(CampaignRecipientStatus.CANCELLED) ?? 0,
-      },
-    });
-    if (updated.count === 0) {
-      return;
-    }
-
-    if (pending === 0 && processing === 0) {
-      await this.prisma.campaign.updateMany({
-        where: { id: campaignId, status: CampaignStatus.RUNNING },
-        data: { status: CampaignStatus.COMPLETED, completedAt: new Date() },
+    await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.campaign.updateMany({
+        where: { id: campaignId },
+        data: {
+          queuedRecipients: counts.get(CampaignRecipientStatus.QUEUED) ?? 0,
+          skippedRecipients: counts.get(CampaignRecipientStatus.SKIPPED) ?? 0,
+          failedRecipients: counts.get(CampaignRecipientStatus.FAILED) ?? 0,
+          cancelledRecipients: counts.get(CampaignRecipientStatus.CANCELLED) ?? 0,
+        },
       });
-    }
+      if (updated.count === 0 || !completedAt) {
+        return;
+      }
+
+      const completed = await transaction.campaign.updateMany({
+        where: { id: campaignId, status: CampaignStatus.RUNNING },
+        data: {
+          status: CampaignStatus.COMPLETED,
+          completedAt,
+        },
+      });
+      if (completed.count !== 1) {
+        return;
+      }
+
+      const campaign = await transaction.campaign.findUnique({
+        where: { id: campaignId },
+        select: { tenantId: true, totalRecipients: true },
+      });
+      if (!campaign) {
+        return;
+      }
+
+      await this.enqueueLifecycle(
+        transaction,
+        campaign.tenantId,
+        campaignId,
+        ClientWebhookEventType.CAMPAIGN_COMPLETED,
+        CampaignStatus.COMPLETED,
+        completedAt,
+        campaign.totalRecipients,
+      );
+    });
   }
 
   async failCampaign(campaignId: string, reason: string): Promise<boolean> {
@@ -439,7 +523,58 @@ export class CampaignsService {
           lastError: failureReason,
         },
       });
+
+      const campaign = await transaction.campaign.findUnique({
+        where: { id: campaignId },
+        select: { tenantId: true, totalRecipients: true },
+      });
+      if (campaign) {
+        await this.enqueueLifecycle(
+          transaction,
+          campaign.tenantId,
+          campaignId,
+          ClientWebhookEventType.CAMPAIGN_FAILED,
+          CampaignStatus.FAILED,
+          new Date(),
+          campaign.totalRecipients,
+        );
+      }
       return true;
+    });
+  }
+
+  async promoteScheduledCampaigns(now = new Date()): Promise<number> {
+    return this.prisma.$transaction(async (transaction) => {
+      const promoted = await transaction.$queryRaw<
+        Array<{
+          id: string;
+          tenantId: string;
+          startedAt: Date;
+          totalRecipients: number;
+        }>
+      >(Prisma.sql`
+        UPDATE "Campaign"
+        SET "status" = 'RUNNING'::"CampaignStatus",
+            "startedAt" = ${now},
+            "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "status" = 'SCHEDULED'::"CampaignStatus"
+          AND "scheduledAt" <= ${now}
+        RETURNING "id", "tenantId", "startedAt", "totalRecipients"
+      `);
+
+      for (const campaign of promoted) {
+        await this.enqueueLifecycle(
+          transaction,
+          campaign.tenantId,
+          campaign.id,
+          ClientWebhookEventType.CAMPAIGN_STARTED,
+          CampaignStatus.RUNNING,
+          campaign.startedAt,
+          campaign.totalRecipients,
+        );
+      }
+
+      return promoted.length;
     });
   }
 
@@ -578,6 +713,28 @@ export class CampaignsService {
     if (template.category?.toUpperCase() !== "MARKETING") {
       throw new UnprocessableEntityException("Campaigns require a MARKETING template");
     }
+  }
+
+  private async enqueueLifecycle(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    campaignId: string,
+    eventType: ClientWebhookEventType,
+    status: CampaignStatus,
+    occurredAt: Date,
+    totalRecipients: number,
+  ): Promise<void> {
+    await this.clientWebhookFanout?.enqueue(transaction, {
+      tenantId,
+      eventType,
+      sourceEventKey: `campaign:${campaignId}:${eventType}`,
+      occurredAt,
+      data: {
+        campaignId,
+        status,
+        totalRecipients,
+      },
+    });
   }
 
   private maxRecipients(): number {

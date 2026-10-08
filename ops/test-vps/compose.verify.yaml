@@ -1,0 +1,73 @@
+name: ${APIWHATSAPP_VERIFY_PROJECT:-apiwhatsapp-test-verify}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: api_whatsapp_integration
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d api_whatsapp_integration"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: verifier
+      RABBITMQ_DEFAULT_PASS: verifier-rabbitmq-password
+    tmpfs:
+      - /var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  verify:
+    image: ${VERIFY_BUILD_IMAGE:?VERIFY_BUILD_IMAGE is required}
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/api_whatsapp_integration?schema=public
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://verifier:verifier-rabbitmq-password@rabbitmq:5672
+      API_KEY_HASH_SECRET: integration-api-key-hash-secret-0123456789abcdef
+      META_GRAPH_API_VERSION: v99.0
+      META_HTTP_TIMEOUT_MS: "3000"
+      META_APP_SECRET: integration-meta-app-secret
+      META_WEBHOOK_VERIFY_TOKEN: integration-verify-token
+      TEST_META_ACCESS_TOKEN: integration-meta-access-token
+      CLIENT_WEBHOOK_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      INTEGRATION_BURST_MESSAGES: "50"
+      INTEGRATION_ACCEPT_P95_MS: "3000"
+      CAPACITY_MESSAGES: "40"
+      CAPACITY_CONCURRENCY: "10"
+      CAPACITY_TARGET_RPS: "0"
+      CAPACITY_ACCEPT_P95_MS: "3000"
+      CAPACITY_ACCEPT_P99_MS: "5000"
+      CAPACITY_MAX_ERROR_RATE: "0"
+      CAPACITY_DRAIN_MAX_MS: "45000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - sh
+      - -lc
+      - npm run prisma:deploy && npm run test:integration:ci

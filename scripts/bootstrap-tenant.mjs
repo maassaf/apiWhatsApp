@@ -48,6 +48,8 @@ try {
         scopes: [
           "messages:read",
           "messages:write",
+          "media:read",
+          "media:write",
           "contacts:read",
           "contacts:write",
           "phone_numbers:read",
@@ -58,10 +60,14 @@ try {
           "campaigns:write",
           "segments:read",
           "segments:write",
+          "inbox:read",
+          "inbox:write",
           "operations:read",
           "api_keys:read",
           "api_keys:write",
           "audit:read",
+          "client_webhooks:read",
+          "client_webhooks:write",
         ],
       },
     });

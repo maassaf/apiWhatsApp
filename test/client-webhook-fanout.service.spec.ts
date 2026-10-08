@@ -36,15 +36,15 @@ describe("ClientWebhookFanoutService", () => {
         active: true,
         events: { has: ClientWebhookEventType.MESSAGE_RECEIVED },
       },
-      select: { id: true },
+      select: { id: true, secretVersion: true },
     });
     expect(deliveryCreateMany).not.toHaveBeenCalled();
   });
 
   it("creates one durable, deduplicable delivery per matching endpoint", async () => {
     endpointFindMany.mockResolvedValue([
-      { id: "endpoint-1" },
-      { id: "endpoint-2" },
+      { id: "endpoint-1", secretVersion: 2 },
+      { id: "endpoint-2", secretVersion: 7 },
     ]);
     deliveryCreateMany.mockResolvedValue({ count: 2 });
     const occurredAt = new Date("2026-10-06T00:15:00.000Z");
@@ -69,7 +69,9 @@ describe("ClientWebhookFanoutService", () => {
           endpointId: "endpoint-1",
           eventType: ClientWebhookEventType.MESSAGE_DELIVERED,
           sourceEventKey: "wamid.1:DELIVERED:1760000000",
+          signingSecretVersion: 2,
           payload: {
+            version: 1,
             id: "wamid.1:DELIVERED:1760000000",
             type: ClientWebhookEventType.MESSAGE_DELIVERED,
             createdAt: occurredAt.toISOString(),
@@ -84,7 +86,9 @@ describe("ClientWebhookFanoutService", () => {
           endpointId: "endpoint-2",
           eventType: ClientWebhookEventType.MESSAGE_DELIVERED,
           sourceEventKey: "wamid.1:DELIVERED:1760000000",
+          signingSecretVersion: 7,
           payload: {
+            version: 1,
             id: "wamid.1:DELIVERED:1760000000",
             type: ClientWebhookEventType.MESSAGE_DELIVERED,
             createdAt: occurredAt.toISOString(),

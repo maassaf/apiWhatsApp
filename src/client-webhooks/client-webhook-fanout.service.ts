@@ -25,7 +25,7 @@ export class ClientWebhookFanoutService {
         active: true,
         events: { has: input.eventType },
       },
-      select: { id: true },
+      select: { id: true, secretVersion: true },
     });
 
     if (endpoints.length === 0) {
@@ -33,6 +33,7 @@ export class ClientWebhookFanoutService {
     }
 
     const envelope: ClientWebhookEnvelope = {
+      version: 1,
       id: input.sourceEventKey,
       type: input.eventType,
       createdAt: (input.occurredAt ?? new Date()).toISOString(),
@@ -46,6 +47,7 @@ export class ClientWebhookFanoutService {
         eventType: input.eventType,
         sourceEventKey: input.sourceEventKey,
         payload: this.toJson(envelope),
+        signingSecretVersion: endpoint.secretVersion,
       })),
       skipDuplicates: true,
     });

@@ -221,17 +221,28 @@ export class WebhookStatusService {
   }
 
   private shouldApplyStatus(current: MessageStatus, target: MessageStatus): boolean {
-    if (target === MessageStatus.FAILED) {
-      return current !== MessageStatus.READ && current !== MessageStatus.DELIVERED;
+    if (current === target) {
+      return false;
     }
 
-    if (current === MessageStatus.FAILED || current === MessageStatus.CANCELLED || current === MessageStatus.EXPIRED) {
+    if (target === MessageStatus.FAILED) {
+      return current !== MessageStatus.READ
+        && current !== MessageStatus.DELIVERED
+        && current !== MessageStatus.CANCELLED
+        && current !== MessageStatus.EXPIRED;
+    }
+
+    if (
+      current === MessageStatus.FAILED
+      || current === MessageStatus.CANCELLED
+      || current === MessageStatus.EXPIRED
+    ) {
       return false;
     }
 
     const currentRank = STATUS_RANK[current] ?? -1;
     const targetRank = STATUS_RANK[target] ?? -1;
-    return targetRank >= currentRank;
+    return targetRank > currentRank;
   }
 
   private parseTimestamp(timestamp?: string): Date | undefined {

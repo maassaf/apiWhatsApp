@@ -101,18 +101,82 @@ function isPublicIpv4(address: string): boolean {
 }
 
 function isPublicIpv6(address: string): boolean {
-  if (address === "::" || address === "::1") return false;
-  if (address.startsWith("fc") || address.startsWith("fd")) return false;
-  if (/^fe[89ab]/u.test(address)) return false;
-  if (address.startsWith("ff")) return false;
-  if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
-
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(address)?.[1];
+  const mapped = mappedIpv4FromIpv6(address);
   if (mapped) {
     return isPublicIpv4(mapped);
   }
 
+  if (address === "::" || address === "::1" || address.startsWith("::")) {
+    return false;
+  }
+  if (
+    address === "64:ff9b::"
+    || address.startsWith("64:ff9b::")
+    || address === "64:ff9b:1::"
+    || address.startsWith("64:ff9b:1:")
+  ) {
+    return false;
+  }
+  if (address === "100::" || address.startsWith("100::")) return false;
+  if (
+    address === "100:0:0:1::"
+    || address.startsWith("100:0:0:1:")
+  ) {
+    return false;
+  }
+  if (address.startsWith("fc") || address.startsWith("fd")) return false;
+  if (/^fe[89a-f]/u.test(address)) return false;
+  if (address.startsWith("ff")) return false;
+  if (
+    address === "2001::"
+    || address.startsWith("2001::")
+    || address.startsWith("2001:0:")
+  ) {
+    return false;
+  }
+  if (
+    address === "2001:2::"
+    || address.startsWith("2001:2::")
+    || address.startsWith("2001:2:0:")
+  ) {
+    return false;
+  }
+  if (address === "2001:db8::" || address.startsWith("2001:db8:")) return false;
+  if (address === "2002::" || address.startsWith("2002:")) return false;
+  const documentation3fff = /^3fff:([0-9a-f]{0,4})(?::|$)/u.exec(address);
+  if (documentation3fff) {
+    const secondHextet = documentation3fff[1]
+      ? Number.parseInt(documentation3fff[1], 16)
+      : 0;
+    if (secondHextet <= 0x0fff) {
+      return false;
+    }
+  }
+  if (address === "5f00::" || address.startsWith("5f00:")) return false;
+
   return true;
+}
+
+function mappedIpv4FromIpv6(address: string): string | undefined {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(address)?.[1];
+  if (dotted) {
+    return dotted;
+  }
+
+  const hexadecimal =
+    /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(address);
+  if (!hexadecimal) {
+    return undefined;
+  }
+
+  const high = Number.parseInt(hexadecimal[1]!, 16);
+  const low = Number.parseInt(hexadecimal[2]!, 16);
+  return [
+    high >>> 8,
+    high & 0xff,
+    low >>> 8,
+    low & 0xff,
+  ].join(".");
 }
 
 function stripIpv6Brackets(value: string): string {

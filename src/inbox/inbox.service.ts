@@ -3,9 +3,12 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { auditLogData, changedFields, mutationActor } from "../audit/audit-write.util.js";
+import { ClientWebhookFanoutService } from "../client-webhooks/client-webhook-fanout.service.js";
+import { ClientWebhookEventType } from "../client-webhooks/client-webhook.types.js";
 import type { AuditRequestContext } from "../audit/audit.types.js";
 import type { ApiPrincipal } from "../auth/auth.types.js";
 import {
@@ -95,7 +98,11 @@ const conversationSummaryInclude = {
 
 @Injectable()
 export class InboxService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly clientWebhookFanout?: ClientWebhookFanoutService,
+  ) {}
 
   async createAgent(
     principal: ApiPrincipal,
@@ -328,6 +335,13 @@ export class InboxService {
 
     const actor = mutationActor(principal);
     return this.prisma.$transaction(async (transaction) => {
+      if (dto.status !== undefined) {
+        await this.lockConversationLifecycle(
+          transaction,
+          actor.tenantId,
+          id,
+        );
+      }
       await this.lockConversation(transaction, actor.tenantId, id);
       const existing = await transaction.conversation.findFirst({
         where: { id, tenantId: actor.tenantId },
@@ -420,6 +434,16 @@ export class InboxService {
         }
       }
 
+      const lifecycleBoundary =
+        dto.status !== undefined
+        && (
+          (existing.status === ConversationStatus.RESOLVED
+            && dto.status !== ConversationStatus.RESOLVED)
+          || (existing.status !== ConversationStatus.RESOLVED
+            && dto.status === ConversationStatus.RESOLVED)
+        );
+      const lifecycleTransitionAt = lifecycleBoundary ? new Date() : undefined;
+
       const updated = await transaction.conversation.update({
         where: { id },
         data: {
@@ -427,7 +451,13 @@ export class InboxService {
             ? {}
             : {
                 status: dto.status,
-                resolvedAt: dto.status === ConversationStatus.RESOLVED ? new Date() : null,
+                resolvedAt:
+                  dto.status === ConversationStatus.RESOLVED
+                    ? lifecycleTransitionAt ?? new Date()
+                    : null,
+                ...(lifecycleBoundary
+                  ? { lifecycleRevision: { increment: 1 } }
+                  : {}),
               }),
           ...(dto.priority === undefined ? {} : { priority: dto.priority }),
           ...(dto.assignedAgentId === undefined ? {} : { assignedAgentId: dto.assignedAgentId }),
@@ -445,6 +475,26 @@ export class InboxService {
       if (audit) {
         await transaction.auditLog.create({ data: audit });
       }
+
+      if (lifecycleBoundary && lifecycleTransitionAt) {
+        const resolved = updated.status === ConversationStatus.RESOLVED;
+        await this.clientWebhookFanout?.enqueue(transaction, {
+          tenantId: actor.tenantId,
+          eventType: resolved
+            ? ClientWebhookEventType.CONVERSATION_RESOLVED
+            : ClientWebhookEventType.CONVERSATION_OPENED,
+          sourceEventKey:
+            `conversation:${id}:${resolved ? "resolved" : "opened"}:${updated.lifecycleRevision}`,
+          occurredAt: lifecycleTransitionAt,
+          data: {
+            conversationId: id,
+            status: updated.status,
+            priority: updated.priority,
+            lifecycleRevision: updated.lifecycleRevision,
+          },
+        });
+      }
+
       return updated;
     });
   }
@@ -788,6 +838,26 @@ export class InboxService {
     if (!conversation) {
       throw new NotFoundException("Conversation not found");
     }
+  }
+
+  private async lockConversationLifecycle(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    id: string,
+  ): Promise<void> {
+    const identity = await transaction.conversation.findFirst({
+      where: { id, tenantId },
+      select: { senderId: true, contactId: true },
+    });
+    if (!identity) {
+      throw new NotFoundException("Conversation not found");
+    }
+
+    const key =
+      `${tenantId}\u001f${identity.senderId}\u001f${identity.contactId}`;
+    await transaction.$queryRaw(
+      Prisma.sql`SELECT 1::integer AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+    );
   }
 
   private async lockConversation(
